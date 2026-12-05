@@ -1,0 +1,12 @@
+# Tool configuration only - VEAT is installed from source by install.sh (see ../README.md, Development).
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "SIM"]
+ignore = ["E501", "B008", "B905", "SIM108", "UP017"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

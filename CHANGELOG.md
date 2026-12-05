@@ -1,0 +1,343 @@
+# Changelog
+
+## 1.5.0
+
+**New look: VMware Cloud Foundation Operations (Clarity)**
+
+* The web UI now looks like VCF Operations, the same design as VEAT Collector: the Clarity design system's
+  colours, spacing and type (Clarity City), Clarity icons and status shapes.
+  * A dark header across the top with the VEAT mark, the version, a light / dark switch and the user menu
+    (System, theme: match the browser / light / dark, third-party licences, sign out).
+  * A light vertical navigation with section titles and a blue bar on the current page; the project's name and
+    customer at the top of a project's menu.
+  * Clarity buttons, underlined form fields, tabs, button groups, labels, alerts, cards and tables (tinted
+    headers), in light and dark themes. The theme follows the browser until one is chosen.
+  * A new sign-in page, laid out like VEAT Collector's.
+* Everything is served by the appliance (fonts and icons included); nothing is loaded from the internet. The
+  Clarity (MIT) and Clarity City (SIL OFL 1.1) notices are at `/LICENSES.txt` and in the user menu.
+
+**VEAT Collector exports**
+
+* A ZIP of VEAT Collector CSV files (`VEAT-Collector_tab<sheet>.csv`, as written with `--csv`) imports like a
+  ZIP of RVTools CSV exports. VEAT Collector workbooks already imported.
+* *Data sources* shows which tool wrote each export: *Exported with* reads "VEAT-Collector 1.2.0" or
+  "RVTools 4.7.1.4" (the column was called *RVTools*). The presentation's data-sources table does the same.
+* The export time is also read from the `xlsx creation datetime` column of vMetaData (VEAT Collector, and
+  RVTools workbooks that use that column name), so snapshot ages and the "exported" dates use the time of the export
+  instead of the import. A workbook date is kept to the second.
+* Projects from earlier releases gain the new metadata columns on their next import; nothing else changes.
+
+**Fixed**
+
+* On an installed appliance the browser tab icon (and any other file at the top of the UI folder) was answered
+  with the page itself, because the UI is reached through the `/opt/veat/current` link. Those files are served again.
+
+**Upgrade**: `sudo ./install.sh --upgrade` from the new folder (`--offline` without internet). No re-analysis is
+needed. Re-import an export to show its tool and export time if they were missing.
+
+## 1.4.0
+
+**vSphere core calculation (Projects › Core calculation)**
+
+* A new page next to *Projects* (also linked from every project's menu) that adds up cores across all projects:
+  * **Physical cores** as RVTools reports them, and **licensed cores** with the 16-core minimum per CPU of
+    per-core subscriptions (a host with two 12-core CPUs counts 24 physical and 32 licensed).
+  * **Per customer** and **per project**, each split by **ESX major version** (6.5, 6.7, 7.0, 8.0, 9.0 …) with
+    a total, so a project with mixed hosts shows a sum for every version.
+  * Filter by customer or by project (the filter is kept in the address, so a filtered view can be bookmarked).
+    The tiles and the *Cores by ESX version* table follow the filter.
+* Customers are grouped by the *Customer* field of the projects, ignoring case and extra spaces ("Demo Bank"
+  and "demo  bank" are one customer). Projects without a customer are grouped under *No customer*.
+* When the same host (vCenter + host name) is in several projects of one customer, for example a re-assessment
+  of the same vCenter, the customer total counts it once, from the most recent export; project totals count
+  every host of the project. The page says how many host records were counted once.
+* *Hosts* tab: every host record behind the totals (customer, project, vCenter, cluster, ESX version and
+  release, CPUs, cores per CPU, physical and licensed cores, whether it counts in the customer total, maintenance
+  mode, CPU model, export date), filterable by ESX version and by counted / superseded. Every table exports to
+  CSV.
+* Hosts in maintenance mode are counted; hosts without CPU data in the export count as 0 and are flagged.
+* Fast with many projects: each analysis copies the hosts' CPU facts into the appliance database, so the page
+  does not open every project. Projects from earlier releases are read once on the first visit.
+
+**Upgrade**: `sudo ./install.sh --upgrade` from the new folder (`--offline` without internet). No re-analysis is
+needed.
+
+## 1.3.1
+
+**Number fields can no longer break a page**
+
+* Sizing: typing a value outside the allowed range (for example a vCPU : pCore ratio of 0) used to send it to the
+  server, which refused it; the page was replaced by the error and, because the form is remembered in the
+  browser, stayed that way after a reload. Now every number field checks what you type: a value that is empty,
+  not a number, out of range, or a fraction where a whole number is needed is outlined in red with the allowed
+  range and is never applied. Leaving the field (or Enter) puts the last valid value back and says so; Escape
+  does the same silently. The browser's spinner arrows stop at the limits.
+* A sizing form remembered by an earlier release is checked field by field when the page opens: anything the
+  server would refuse falls back to its default (project default for the capacity rules), so a page left broken
+  by 1.3.0 opens normally after the upgrade.
+* If a sizing request still fails, the form and the last result stay on screen with the error above them and a
+  *Reset the sizing inputs* button.
+* The same protection on the project settings thresholds (whole numbers only for host failures, snapshot age,
+  hardware version, uptime and certificate days; the server also rounds and clamps them), and on the remembered
+  choices of the Networking (subnet prefix) and VCF 9.1 import & convergence (model, Supervisor size) pages.
+* The sizing overrides accept the same ranges as the project settings they override (vCPU : pCore 0.5 – 50,
+  vRAM : RAM 0.1 – 10, datastore fill 1 – 100 %), so a project default is always accepted. The API returns
+  the ranges with every sizing result.
+* Error messages from the API name the field (for example *cpu ratio: Input should be greater than or equal to
+  0.5*).
+
+**Upgrade**: `sudo ./install.sh --upgrade` from the new folder (`--offline` without internet).
+
+## 1.3.0
+
+**VCF 9.1 import and convergence (Analyse › VCF 9.1 import & convergence)**
+
+* A new page next to *VCF 9.1 readiness*. For every vCenter in the project it evaluates both ways into VCF 9.1
+  side by side: **converge** (VCF Installer turns the vCenter and all its clusters into the management domain
+  of a new VCF instance) and **import** (VCF Operations adds them to an existing fleet as a workload domain),
+  with a verdict per path (*fix first*, *review*, *ready*) and the recommended path for each vCenter.
+* Up to 22 automated checks, each with a status per path, the affected objects and what to do: vCenter release
+  (8.0 U3 for convergence, 8.0 U3a for import; which 8.0 U3 patches VCF 9.1.0 and 9.1.1 accept, KB 450972;
+  builds newer than the target release are refused), ESX 8.0 U3 on every host and the back-in-time rule,
+  distributed switches 8.0 or later, every VMkernel adapter on the VDS, static VMkernel addresses, one VMkernel
+  adapter per traffic type, hosts and vCenter named by FQDN (no capitals for import), DRS fully automated,
+  a datastore shared by every host of each cluster, vVols, where the vCenter VM runs, vCenter HA and SDDC
+  Manager VMs, existing NSX, Supervisor clusters, standalone hosts, 10 GbE uplinks, duplicate network names
+  in a datacenter (KB 448501), management-domain host count (3 with vSAN / 2 with external storage for the
+  simple model, 4 for high availability) and room for the VCF management components on the management-domain
+  cluster for the chosen model and Supervisor size, and whether the hosts can run ESX 9.1 afterwards.
+* Per-cluster status, and a manual checklist (ELM, vLCM images, vCenter HA adapter, SDDC Manager, NSX version
+  and FQDNs, DNS, SSH and ports, vSAN space efficiency, installer bundles, cluster placement and SSO domains)
+  recorded with the project. Every table exports to CSV.
+
+**Supervisor control plane in the management sizing**
+
+* The VCF management components now include the vSphere Supervisor control plane: one VM in the simple model,
+  three in the high-availability models (one per host), Tiny / Small / Medium / Large (default Small, 4 vCPU /
+  16 GB / 32 GB per VM), or *Not deployed*. It is added on top of Broadcom's model totals, counts towards the
+  host spread and shows as its own row in the components table.
+
+**Reporting bundle (Report › Reporting bundle)**
+
+* One ZIP with an **executive presentation** (.pptx), the **Excel workbook**, about 35 **CSV files** (one per
+  area: health findings, VCF 9.1 readiness clusters / hosts / findings / checks / manual checklist, import and
+  convergence vCenters / checks / clusters / manual checklist, CPU, device and guest OS compatibility, ESXi
+  upgrade paths, capacity, right-sizing, licensing, cluster roles, management sizing per model, VMware
+  components, VLANs, port groups, IP ranges, VMkernel networks, network conflicts, VCD tenants / Org VDCs / VMs
+  when enabled, host and VM inventory) and a **README** that indexes every file.
+* The presentation: title, executive summary, estate at a glance, capacity, compatibility, VCD tenants (when
+  enabled), VCF 9.1 readiness, import and convergence, health, networking, management sizing, recommended next
+  steps and a five-step roadmap, then an appendix (clusters, import and convergence checks per vCenter, VCF 9.1
+  checks with findings, method and data sources). Slide titles state the finding; charts and tables are native
+  and editable; speaker notes carry the detail. Neutral design with the project and customer names.
+* *Prepared by* (new project setting, also on the Report page) appears on the title slide and in the README.
+  The presentation can also be downloaded on its own.
+
+**Also**
+
+* Clusters by verdict (Overview, Report, VCF 9.1 readiness tile) no longer count the standalone-host row as a
+  cluster.
+* Fixed a race that could fail the first import into a new project when the Data sources page was still
+  loading.
+* Reference pack 2026.10.3: vCenter build table (KB 326316), import and convergence rules, Supervisor sizes.
+  Projects are re-analysed when first opened.
+* New dependency: python-pptx (with lxml and Pillow), bundled as wheels.
+
+**Upgrade**: `sudo ./install.sh` from the new folder.
+
+## 1.2.0
+
+**Cluster roles (Plan › Cluster roles)**
+
+* Tag every cluster as **Management**, **Workload compute** and/or **Workload edge**; a cluster can carry several
+  roles (a consolidated design runs management and edge on one cluster).
+* Suggestions from what runs on the cluster: two or more management appliances (vCenter, NSX Manager, SDDC
+  Manager, VCF Operations, VCF Automation, VCD cells, …) or a name with *mgmt* / *management* → Management;
+  NSX Edge or Avi service engine VMs or *edge* in the name → Workload edge; everything else → Workload compute.
+  Apply the suggestions to untagged clusters in one click, or tag several clusters at once.
+* Roles are stored with the project, keyed by vCenter and cluster name: they survive re-analysis and re-imports.
+  They show on the topology map, the cluster page, the Capacity page (new *Role* filter, applied to every tab)
+  and in the Excel report (*Cluster roles* sheet, *Roles* column in *Cluster capacity*).
+
+**Sizing only lists management clusters**
+
+* The VCF 9.1 management fit evaluates the clusters tagged Management. With none tagged, the page explains why
+  and offers the suggested management clusters, each with a *Tag as Management* button. The *VCF 9.1
+  management fit* report sheet follows the same rule.
+
+**Networking (Analyse › Networking)**
+
+* **VLANs** in use per datacenter: port groups, switches, clusters, VMs, VM adapters, VMkernel adapters, IP
+  addresses and subnets on each VLAN.
+* **Port groups**: distributed (per switch) and standard (per cluster), VLAN parsed into access, untagged, trunk,
+  no VLAN (NSX segments) and uplinks; VMs, VMkernel traffic, addresses, subnets, security exceptions
+  (promiscuous mode, forged transmits, MAC changes), switch MTU.
+* **IP ranges**: VM subnets inferred from the addresses VMware Tools reports at a chosen prefix (/16 – /28,
+  default /24, because RVTools has no VM netmask) and the exact VMkernel subnets, with first and last address,
+  use of the range, scope (private, public, CGNAT, link-local), VLANs, port groups, gateways and traffic.
+* **VMkernel** networks per cluster and port group (traffic type read from the name, subnet, address range,
+  gateway, MTU against the switch MTU, VLAN, DHCP) and every adapter.
+* **Overlaps and conflicts**: duplicate IP addresses (VM and VMkernel), a subnet on several VLANs, an address
+  inside another VLAN's subnet, link-local 169.254 addresses, a standard port group with different VLANs on
+  the hosts of a cluster, VMkernel MTU above the switch MTU, VMkernel MTU / gateway / subnet differences between
+  hosts, mixed DHCP, several port groups for one VLAN on a switch, and ranges reused on isolated (no-VLAN)
+  tenant segments, reported once per subnet as information.
+* Filters (search, vCenter, datacenter) apply to every tab; every table exports to CSV. Five new report
+  sheets: *Network VLANs*, *Network port groups*, *Network IP ranges*, *Network VMkernel*, *Network conflicts*.
+
+**VMware Cloud Director tenants (Analyse › VCD tenants)**
+
+* A per-project feature, off by default: switch it on in Project settings › Features or on the page itself.
+  Settings shows how many VCD-managed VMs the exports contain. Switching it on or off, or changing the tenant
+  grouping, does not re-run the analysis.
+* Reads what VCD leaves in vCenter: Org VDC resource pools `<name> (<uuid>)` under `System vDC (<uuid>)`,
+  organisation and vApp folders, and VM names (the UUID suffix of VMs created before VCD 9.5 is dropped).
+* Tenants by organisation folder (default; falls back to the Org VDC), one per Org VDC, or the first capture
+  group of a regular expression on the Org VDC name, with a live preview in Settings and a count of Org VDCs
+  that do not match.
+* Per tenant: Org VDCs, vApps, VMs, vCPU, vRAM, storage, networks and IP addresses, clusters and the VMs on
+  clusters that are blocked or need remediation for VCF 9.1. Per Org VDC: the allocation model inferred from the
+  resource pool (Reservation pool, Allocation pool, Pay-As-You-Go or Flex), CPU and memory reservation and limit.
+* Tenant page: Org VDCs, clusters with readiness, VMs, vApps, networks (VLAN or overlay, subnets, shared with
+  other VMs or not), health findings on the tenant's VMs and an indicative mapping to VCF Automation 9.x.
+* Report sheets *VCD tenants*, *VCD Org VDCs* and *VCD VMs* when the feature is on.
+
+**Also**
+
+* Analysis engine 3: new derived tables `pg_x`, `nic_x`, `vm_ip`, `vmk_x` and `vcd_vm` (20,000 VMs: analysis
+  1.5 s, networking view 0.2 s). Projects are re-analysed when first opened.
+* Demo export: VM addresses are unique per VLAN except for planted duplicates; port groups are named per VLAN;
+  RUH-PROD-02 is a Provider VDC with four fictional tenants (eight Org VDCs, vApps, overlay segments and an
+  imported VLAN network); planted network defects for every conflict check.
+
+**Upgrade**: `sudo ./install.sh` from the new folder. Projects are re-analysed when first opened (engine 3); no
+cluster carries a role until you tag it, so Sizing asks for the management cluster first.
+
+## 1.1.0
+
+**Sizing for the VCF 9.1 management components**
+
+The Sizing page is rebuilt around one question: can a cluster host the VCF 9.1 management components,
+standalone or highly available? The host-count what-if is gone.
+
+* **Requirement** from Broadcom's VCF 9.1 fleet sizing models: Simple (one node per component) and High
+  availability Small, Medium and Large, for the first instance of a fleet or an additional instance. The page
+  lists the components, deployments and node counts of the model and Broadcom's published vCPU, memory and
+  disk totals (for example Simple: 76 vCPU, 251 GB, 7,448 GB; HA Small: 106 vCPU, 335 GB, 8,422 GB).
+* **Add-ons** on top of the model: NSX Edge cluster (Medium / Large / Extra large), log management, real-time
+  metrics, VCF Operations for networks and Avi Load Balancer controllers; plus VI workload domains, whose
+  vCenter and (dedicated or shared) NSX Manager run in the management domain. Add-on figures are marked
+  indicative.
+* **Every cluster checked twice**, side by side: *alongside today's VMs* and *dedicated to management*.
+  Checks: hosts (one per clustered node plus the failures to tolerate, VCF minimums, Broadcom's 4-host
+  recommendation), CPU and memory after losing the largest host(s) at the chosen vCPU:pCore and vRAM:RAM,
+  storage on datastores every host mounts (fill limit, vSAN policy overhead), the largest VM on the smallest
+  host, and the cluster's VCF 9.1 readiness. A comparison shows how every model fares on the selected cluster.
+  Ratios, failures and fill limit default to the project settings.
+* **VMware components are recognised** among the VMs: vCenter, NSX Manager and Edge, SDDC Manager, VMware
+  Cloud Director cells, VCF / Aria Operations, collectors, logs, networks, Automation, Orchestrator,
+  fleet management, Identity Broker / Workspace ONE Access, license server, management services nodes, HCX,
+  SRM, vSphere Replication, Avi, vSAN witness, Data Services Manager, Supervisor and vCLS. Evidence and
+  confidence: annotation (high), name with the expected guest OS (medium), distinctive name alone (low).
+  Detected management VMs can be marked as replaced, so they leave the existing load (a converged vCenter,
+  an NSX or VCD that VCF replaces). They are also a column and filter in Inventory › VMs and a sheet in the
+  Excel report.
+
+**Capacity filters**
+
+* Search, vCenter, datacenter and cluster filters plus an "exceptions only" switch, applied to every
+  Capacity tab (clusters, hosts, storage, right-sizing, licensing). Storage-by-type and licensing totals
+  follow the filter.
+
+**CSV export on every table**
+
+* Every table in the UI has a CSV button that exports the rows shown (after filters, search and sort) with
+  raw values, a UTF-8 BOM for Excel and protection against formula injection. Tables also sort by any column,
+  and the larger ones have a quick search.
+
+**Also**
+
+* Reference pack 2026.10.2: `vcf.mgmt_sizing` and `vmware_components` (older imported packs still work; the
+  bundled data fills in). The indicative `mgmt_overhead` figure is gone.
+* Excel report: new sheets *VCF 9.1 management fit* (every cluster × every model) and *VMware components*.
+* Capacity: the host list is no longer cut at 500 rows.
+* The demo export carries realistic VMware appliances in the management cluster.
+
+**Upgrade**: `sudo ./install.sh` from the new folder. Projects are re-analysed when first opened (engine 2).
+
+## 1.0.2
+
+**VEAT brings its own Python**
+
+The installer no longer depends on the appliance's `python3`. The bundle carries one pinned interpreter, and
+the wheelhouse holds one wheel per package for it instead of five.
+
+* **Python 3.14.8** (standalone CPython build from python-build-standalone, x86_64, glibc 2.17+) ships in
+  `runtime/` and is installed into `/opt/veat/python`. The virtualenv `/opt/veat/venv` is built from it. Version,
+  download URL and SHA-256 are pinned in `packaging/python-runtime.txt`; the installer verifies the checksum.
+* Same runtime online and offline. A tree without `runtime/` (a source checkout) downloads the pinned archive
+  when online and stops with a clear message when `--offline` is given.
+* Why 3.14: the newest Python release that every dependency publishes binary wheels for (3.15.0 is due on
+  9 October 2026; DuckDB, python-calamine and httptools have no 3.15 wheels yet). Bug fixes until October
+  2027, security fixes until October 2030.
+* `wheels/`: 20 files instead of 42 - one wheel each for DuckDB, python-calamine, httptools, uvloop and
+  pydantic-core instead of one per Python 3.10 – 3.14; the separate pip wheel is gone (the runtime brings pip).
+  The bundle shrinks from 147 MB to 69 MB.
+* `python3` and `python3-pip` are no longer installed with tdnf; the installer stops on hosts that are not x86_64.
+* `scripts/build-release.sh` downloads and verifies the runtime, builds the wheelhouse for its Python version
+  and test-installs it into that runtime.
+
+**Upgrade from 1.0.1**: extract the bundle and run `sudo ./install.sh`. The runtime is installed, the virtualenv
+is rebuilt from it, configuration, projects and the password are kept.
+
+## 1.0.1
+
+**Installer fix for Photon OS and the Holbrix packaging layout**
+
+The 1.0.0 installer stopped on Photon OS with `install: invalid group 'veat'`. 1.0.1 is a repackaging release:
+the analysis engine, the rules and the UI are unchanged.
+
+**Fixes**
+
+* **`install: invalid group 'veat'`.** `useradd --system` on Photon OS does not create a group of the same name.
+  The installer now creates the `veat` group first and the account inside it. An account left behind by the
+  failed 1.0.0 run is moved into the group; nothing has to be cleaned up by hand before installing 1.0.1.
+* **Privileges are dropped without `runuser`.** Photon's util-linux has no `runuser` or `setpriv`. `veat-admin`
+  now switches to the service account itself (`VEAT_RUN_AS`), so commands that write to `/var/lib/veat` work
+  under `sudo`.
+* **umask 027.** Photon OS root shells create files that only root can read. The installer sets `umask 022`, gives
+  every directory an explicit owner and mode, and checks, as the `veat` account, that it can read the application
+  and write its data (`veat-admin check`) before the service is started.
+* **Python 3.10 – 3.14.** Photon OS 5 GA ships Python 3.11; current updates ship 3.14. The bundle carries wheels
+  for CPython 3.10, 3.11, 3.12, 3.13 and 3.14 (x86_64), so an offline install works on all of them. The 1.0.0
+  bundle only covered 3.11.
+
+**Packaging (same layout as Holbrix)**
+
+* Releases are `veat-<version>.tar.gz` with a `veat-<version>.SHA256SUMS` file next to it. There is no `dist/`
+  directory and no `photon5` suffix; `scripts/build-release.sh` writes both files beside the source tree.
+* The bundle is the source tree plus the prebuilt UI (`frontend/dist`) and the wheelhouse (`wheels/`).
+  `install.sh` and `uninstall.sh` are at the top level, the systemd unit and the configuration template under
+  `packaging/`, the build scripts under `scripts/`, the demo export under `examples/`.
+* Installed layout: `/opt/veat/releases/<version>` with `/opt/veat/current` pointing at the active release (the
+  last three are kept), the virtualenv in `/opt/veat/venv`, configuration in `/etc/veat/veat.conf` (INI),
+  TLS in `/etc/veat/tls/veat.crt` and `veat.key`, data in `/var/lib/veat`.
+* `veat-admin` (in `/usr/local/bin` and `/usr/sbin`) replaces `veat`: `set-password`, `info`, `check`, `import`,
+  `refdata`.
+* The administrator password is set by the installer: prompted, `--admin-password`, or generated and saved to
+  `/var/lib/veat/initial-admin-password`. The UI no longer has to be claimed by the first visitor.
+* Port 80 redirects to HTTPS (`--http-port`, `0` disables). Both ports are opened in iptables and persisted in
+  `/etc/systemd/scripts/ip4save`.
+* Installer options: `--port`, `--http-port`, `--admin-password`, `--hostname`, `--mode online|offline`,
+  `--offline`, `--no-firewall`, `--upgrade`, `-y`.
+
+**Upgrade from 1.0.0**: extract the bundle and run `sudo ./install.sh`. Projects in `/var/lib/veat` are kept.
+`/etc/veat/veat.env` is renamed to `veat.env.1.0.0` (its settings are not carried over; ports and mode are
+installer options), the certificate pair is renamed to `veat.crt` / `veat.key`, the old `/usr/local/bin/veat`
+wrapper and virtualenv are removed.
+
+## 1.0.0
+
+First release: RVTools import (xlsx or zip of CSV), projects, topology, 19 inventory grids, capacity and failure
+tolerance, compatibility with vSphere 7.0 – 9.1, VCF 9.1 readiness (42 automated checks, manual checklist),
+94 health rules, sizing, Excel report and executive summary.

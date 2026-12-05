@@ -1,0 +1,33 @@
+[Unit]
+Description=VEAT - Virtual Estate Analysis Tool
+Documentation=file:///opt/veat/current/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=veat
+Group=veat
+Environment=VEAT_CONFIG=/etc/veat/veat.conf
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/veat/current/backend
+ExecStart=/opt/veat/venv/bin/python -m veat
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+# bind 443/80 without running as root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/veat
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

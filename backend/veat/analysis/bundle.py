@@ -1,0 +1,368 @@
+"""Reporting bundle: one ZIP with a CSV per analysis area, the executive presentation and the Excel workbook.
+
+Everything is read from the same read models the UI uses, so the bundle always matches the screens. CSV files
+are UTF-8 with a BOM (Excel opens them directly), lists are joined with "; ", and text that starts like a
+spreadsheet formula is prefixed with an apostrophe.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import zipfile
+from datetime import date, datetime
+from typing import Any
+
+import duckdb
+
+from .. import __version__
+from ..store import rows
+from . import converge, deck, grid, mgmt, network, queries, refdata, report, roles, vcd
+
+Cur = duckdb.DuckDBPyConnection
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "veat"
+
+
+# ---- data ------------------------------------------------------------------------------------------------------
+
+def collect(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
+    """Every read model the bundle and the presentation need, computed once."""
+    models = refdata.mgmt_sizing()["models"]
+    data: dict[str, Any] = {
+        "project": project, "settings": s, "generated": datetime.now(), "version": __version__,
+        "refpack": refdata.load()["version"],
+        "overview": queries.overview(cur),
+        "capacity": queries.capacity(cur, s),
+        "rightsizing": queries.rightsizing(cur, s),
+        "licensing": queries.licensing(cur),
+        "compat": queries.compatibility(cur, s),
+        "readiness": queries.readiness(cur, s),
+        "health": queries.findings_summary(cur, "health"),
+        "vcf_rules": queries.findings_summary(cur, "vcf"),
+        "network": network.overview(cur, 24),
+        "converge": converge.analysis(cur, s),
+        "roles": roles.listing(cur),
+        "sizing": {m["id"]: mgmt.sizing(cur, {"model": m["id"]}, s) for m in models},
+        "models": [{"id": m["id"], "label": m["label"]} for m in models],
+        "components": mgmt.components(cur),
+        "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") else None,
+        "sources": rows(cur, """SELECT id, filename, vcenter, vcenter_version, rvtools_version, exported_at, imported_at
+                                FROM source ORDER BY id"""),
+        "hosts_by_verdict": rows(cur, """SELECT r.verdict, count(*) AS hosts FROM host_readiness r GROUP BY 1"""),
+        "datacenters": rows(cur, "SELECT DISTINCT datacenter FROM host_x WHERE datacenter IS NOT NULL ORDER BY 1"),
+    }
+    return data
+
+
+# ---- CSV -------------------------------------------------------------------------------------------------------
+
+def _cell(v: Any) -> Any:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "Yes" if v else "No"
+    if isinstance(v, (list, tuple)):
+        return "; ".join("" if x is None else str(x) for x in v)
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, float):
+        return round(v, 4)
+    if isinstance(v, (int,)):
+        return v
+    text = str(v)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def to_csv(headers: list[str], data: list[list[Any]]) -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(headers)
+    for r in data:
+        w.writerow([_cell(v) for v in r])
+    return ("﻿" + buf.getvalue()).encode("utf-8")
+
+
+def _pick(items: list[dict[str, Any]], cols: list[tuple[str, str]]) -> tuple[list[str], list[list[Any]]]:
+    return [c[1] for c in cols], [[i.get(c[0]) for c in cols] for i in items]
+
+
+def _query(cur: Cur, sql: str, params: list[Any] | None = None) -> tuple[list[str], list[list[Any]]]:
+    res = cur.execute(sql, params or [])
+    return [d[0] for d in res.description], [list(r) for r in res.fetchall()]
+
+
+def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
+    """(file name, description, content) for every CSV in the bundle."""
+    out: list[tuple[str, str, bytes]] = []
+
+    def add(name: str, desc: str, table: tuple[list[str], list[list[Any]]]) -> None:
+        out.append((f"{len(out) + 1:02d}-{name}.csv", desc, to_csv(*table)))
+
+    t = d["overview"]["totals"]
+    s = d["settings"]
+    summary = [
+        ["Project", d["project"]["name"]], ["Customer", d["project"].get("customer") or ""],
+        ["Generated", d["generated"].strftime("%Y-%m-%d %H:%M")], ["VEAT version", d["version"]], ["Reference pack", d["refpack"]],
+        ["Target vSphere release", s["target_version"]], ["VCF target release", d["readiness"]["release"]["label"]],
+        *[[k.replace("_", " ").capitalize(), t.get(k)] for k in (
+            "vcenters", "datacenters", "clusters", "hosts", "sockets", "cores", "memory_gib", "vms", "vms_on", "templates",
+            "vcpus_on", "vram_on_gib", "vcpu_ratio", "mem_ratio", "datastores", "ds_capacity_tib", "ds_used_tib", "ds_used_pct",
+            "snapshots", "snapshot_gib", "licensed_cores")],
+        *[[f"Health findings - {k}", d["overview"]["severity"].get(k, 0)] for k in ("critical", "high", "medium", "low", "info")],
+        *[[f"VCF 9.1 clusters - {k}", d["overview"]["readiness"]["clusters"].get(k, 0)] for k in ("blocked", "remediate", "review", "ready")],
+        *[[f"Network - {k.replace('_', ' ')}", d["network"]["summary"].get(k)] for k in (
+            "vlans_in_use", "port_groups", "subnets", "ips", "conflict", "warning", "info")],
+    ]
+    add("summary", "Headline figures of the estate and of every analysis", (["Item", "Value"], summary))
+
+    finding_cols = """severity, readiness AS vcf_impact, category, title, object_type, object, vcenter, datacenter, cluster, host,
+                      detail, value, rule_id"""
+    add("health-findings", "Every health finding (issues), worst first",
+        _query(cur, f"SELECT {finding_cols} FROM finding_v WHERE list_contains(tracks, 'health') ORDER BY severity_rank, title, object"))
+    add("health-findings-by-rule", "Health checks with the number of objects each one flags",
+        _pick([r for r in d["health"]["rules"] if r["n"]], [
+            ("id", "Rule"), ("title", "Check"), ("category", "Area"), ("default_severity", "Severity"), ("n", "Objects"),
+            ("critical", "Critical"), ("high", "High"), ("description", "Why it matters"), ("recommendation", "Recommendation"),
+            ("reference", "Reference")]))
+
+    rd = d["readiness"]
+    add("vcf91-readiness-clusters", f"VCF 9.1 readiness per cluster ({rd['release']['label']})",
+        _pick([{**c, "path_text": " > ".join(c["path"])} for c in rd["clusters"]], [
+            ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("verdict", "Verdict"),
+            ("blockers", "Blockers"), ("remediations", "Remediations"), ("reviews", "Reviews"), ("hosts", "Hosts"),
+            ("vms_on", "VMs on"), ("esx_versions", "ESXi"), ("cpu_families", "CPU families"), ("path_text", "Upgrade path"),
+            ("blocker_titles", "Blocking reasons"), ("remediate_titles", "Remediation reasons"), ("tags", "Roles")]))
+    add("vcf91-readiness-hosts", "VCF 9.1 verdict per host", _query(cur, """
+        SELECT h.source_vcenter AS vcenter, h.datacenter, h.cluster, h.host, r.verdict, r.blockers, r.remediations, r.reviews,
+               h.vendor, h.model, h.cpu_model, h.cpu_status_vcf, h.esx_label AS esxi, h.esx_build, h.nics_10g
+        FROM host_x h LEFT JOIN host_readiness r USING (source_id, host) ORDER BY h.datacenter, h.cluster, h.host"""))
+    add("vcf91-readiness-findings", "Every VCF 9.1 readiness finding",
+        _query(cur, f"SELECT {finding_cols} FROM finding_v WHERE list_contains(tracks, 'vcf') ORDER BY readiness_rank, title, object"))
+    add("vcf91-readiness-checks", "VCF 9.1 checks with the objects each one flags",
+        _pick(rd["rules"], [("id", "Rule"), ("title", "Check"), ("category", "Area"), ("readiness", "Impact"), ("n", "Findings"),
+                            ("clusters", "Clusters"), ("description", "Why it matters"), ("recommendation", "Recommendation"),
+                            ("reference", "Reference")]))
+    add("vcf91-manual-checklist", "Manual VCF 9.1 prerequisites and their recorded status",
+        _pick(rd["checklist"], [("area", "Area"), ("title", "Item"), ("impact", "Impact"), ("status", "Status"), ("note", "Note"),
+                                ("why", "Why"), ("verify", "How to verify")]))
+
+    cv = d["converge"]
+    add("import-convergence-vcenters", f"VCF 9.1 import and convergence verdict per vCenter ({cv['release']['label']})",
+        _pick([{**v, "converge_verdict": v["converge"]["verdict"], "import_verdict": v["import"]["verdict"],
+                "converge_fails": v["converge"]["fails"], "import_fails": v["import"]["fails"],
+                "mgmt_cluster": (v["mgmt"] or {}).get("cluster"), "mgmt_fit": (v["mgmt"] or {}).get("verdict")} for v in cv["vcenters"]], [
+            ("vcenter", "vCenter"), ("label", "Release"), ("build", "Build"), ("hosts", "Hosts"), ("clusters", "Clusters"),
+            ("recommended", "Recommended path"), ("reason", "Why"), ("converge_verdict", "Converge"), ("converge_fails", "Converge: fix first"),
+            ("import_verdict", "Import"), ("import_fails", "Import: fix first"), ("mgmt_cluster", "Management cluster"),
+            ("mgmt_fit", "Management components fit"), ("vc_vm", "vCenter VM"), ("vc_vm_location", "vCenter VM runs on")]))
+    add("import-convergence-checks", "Every import / convergence check per vCenter, with the objects concerned",
+        (["vCenter", "Area", "Check", "Converge", "Import", "Detail (converge)", "Detail (import)", "Objects", "Count",
+          "Remediation", "Reference"],
+         [[v["vcenter"], c["area"], c["label"], c["converge"], c["import"], c["detail"], c["detail_import"] or c["detail"],
+           c["objects"], c["count"], c["remediation"], c["ref"]] for v in cv["vcenters"] for c in v["checks"]]))
+    add("import-convergence-clusters", "Per-cluster facts for import and convergence",
+        _pick(cv["clusters"], [("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("hosts", "Hosts"),
+                               ("status", "Status"), ("issues", "Fix first"), ("drs", "DRS"), ("shared_ds", "Shared datastores"),
+                               ("shared_types", "Shared datastore types"), ("vvols", "vVols datastores"), ("esx", "ESX releases"),
+                               ("readiness", "VCF 9.1 readiness"), ("tags", "Roles"), ("mgmt_candidate", "Management cluster candidate")]))
+    add("import-convergence-manual-checklist", "Manual prerequisites for import and convergence and their recorded status",
+        _pick([{**m, "paths_text": m["paths"]} for m in cv["manual"]], [
+            ("area", "Area"), ("title", "Item"), ("paths_text", "Applies to"), ("impact", "Impact"), ("status", "Status"),
+            ("note", "Note"), ("why", "Why"), ("verify", "How to verify")]))
+
+    cp = d["compat"]
+    versions = cp["versions"]
+    add("compatibility-cpu", f"CPU support per vSphere release (target {cp['target']})",
+        (["CPU model", "Family", "Codename", "Hosts", "Cores", "Clusters"] + [f"vSphere {v}" for v in versions] + ["Confidence", "Note"],
+         [[c["cpu_model"], c["family"], c["codename"], c["hosts"], c["cores"], c["clusters"]] + [c["status"][v] for v in versions]
+          + [c["confidence"], c["note"]] for c in cp["cpus"]]))
+    add("compatibility-devices", "I/O device drivers per vSphere release",
+        (["Driver", "Kind", "Device family", "Devices", "Hosts", "Clusters"] + [f"vSphere {v}" for v in versions] + ["Confidence", "Note"],
+         [[x["driver"], x["kind"], x["family"] or x["models"], x["devices"], x["hosts"], x["clusters"]] + [x["status"][v] for v in versions]
+          + [x["confidence"], x["note"]] for x in cp["devices"]]))
+    add("compatibility-guest-os", "Guest operating systems per vSphere release",
+        (["Guest OS", "VMs", "Powered on", "Family", "Vendor end of support"] + [f"vSphere {v}" for v in versions],
+         [[g["os"], g["vms"], g["vms_on"], g["family"], g["vendor_eol"]] + [g["status"][v] for v in versions] for g in cp["guests"]]))
+    add("compatibility-esxi-upgrade-paths", f"ESXi releases in use and their path to vSphere {cp['target']}",
+        _pick(cp["esx"], [("label", "ESXi"), ("version", "Version"), ("hosts", "Hosts"), ("vms", "VMs"), ("eogs", "End of general support"),
+                          ("path", "Path to target"), ("clusters", "Clusters")]))
+    add("compatibility-findings", "Every hardware and software compatibility finding for the target release",
+        _query(cur, f"SELECT {finding_cols} FROM finding_v WHERE list_contains(tracks, 'compat') ORDER BY severity_rank, title, object"))
+
+    ca = d["capacity"]
+    add("capacity-clusters", "Cluster allocation, utilisation, failure tolerance and headroom",
+        _pick(ca["clusters"], [("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("tags", "Roles"),
+                               ("hosts", "Hosts"), ("cores", "Cores"), ("memory_gib", "Memory GiB"), ("vms_on", "VMs on"),
+                               ("vcpus_on", "vCPU"), ("vram_on_gib", "vRAM GiB"), ("vcpu_ratio", "vCPU:pCore"), ("mem_ratio", "vRAM:RAM"),
+                               ("cpu_used_pct", "CPU used %"), ("mem_used_pct", "Memory used %"), ("n1_cpu_pct", "CPU after host loss %"),
+                               ("n1_mem_pct", "Memory after host loss %"), ("vcpu_headroom", "vCPU headroom"),
+                               ("vram_headroom_gib", "vRAM headroom GiB"), ("vm_slots", "Additional average VMs"),
+                               ("constraint", "Limited by"), ("ds_used_pct", "Storage used %"), ("ha_enabled", "HA"), ("drs_enabled", "DRS")]))
+    add("capacity-hosts", "Host utilisation", _pick(ca["hosts"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("host", "Host"), ("cores", "Cores"),
+        ("memory_gib", "Memory GiB"), ("cpu_usage_pct", "CPU used %"), ("memory_usage_pct", "Memory used %"), ("vms_on", "VMs on"),
+        ("vcpus_on", "vCPU"), ("vcpu_ratio", "vCPU:pCore"), ("mem_ratio", "vRAM:RAM"), ("ballooned_gib", "Ballooned GiB"),
+        ("swapped_gib", "Swapped GiB"), ("maintenance_mode", "Maintenance")]))
+    add("capacity-datastores", "Datastore capacity and use", _pick(ca["datastores"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("name", "Datastore"), ("type", "Type"), ("clusters", "Clusters"),
+        ("capacity_gib", "Capacity GiB"), ("free_gib", "Free GiB"), ("used_pct", "Used %"), ("provisioned_gib", "Provisioned GiB"),
+        ("prov_ratio", "Over-provisioning"), ("vms_total", "VMs"), ("num_hosts", "Hosts"), ("is_local", "Local"), ("accessible", "Accessible")]))
+    rs = d["rightsizing"]
+    add("rightsizing-oversized-vms", "Oversized VMs and what right-sizing would reclaim", _pick(rs["oversized"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("vm", "VM"), ("os_family", "OS"), ("cpus", "vCPU"),
+        ("memory_gib", "Memory GiB"), ("cpu_usage_pct", "CPU used %"), ("mem_active_pct", "Memory active %"),
+        ("suggested_vcpu", "Suggested vCPU"), ("suggested_mem_gib", "Suggested GiB"), ("reclaim_vcpu", "Reclaim vCPU"),
+        ("reclaim_mem_gib", "Reclaim GiB")]))
+    add("rightsizing-undersized-vms", "VMs short of CPU or memory", _pick(rs["undersized"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("vm", "VM"), ("cpus", "vCPU"),
+        ("memory_gib", "Memory GiB"), ("cpu_usage_pct", "CPU used %"), ("mem_active_pct", "Memory active %"),
+        ("ballooned_gib", "Ballooned GiB"), ("swapped_gib", "Swapped GiB"), ("reason", "Reason")]))
+    add("licensing", "VCF core licensing estimate per cluster (16-core minimum per CPU)", _pick(d["licensing"]["clusters"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("hosts", "Hosts"), ("sockets", "Sockets"),
+        ("cores", "Physical cores"), ("licensed_cores", "Licensed cores"), ("eligible_cores", "Cores on VCF-eligible CPUs"),
+        ("hosts_below_min", "Hosts below 16 cores per CPU"), ("current_licenses", "Current licenses")]))
+
+    add("cluster-roles", "Cluster roles (management, workload compute, workload edge) and suggestions",
+        _pick(d["roles"], [("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("tags", "Roles"),
+                           ("suggested", "Suggested"), ("reason", "Why suggested"), ("hosts", "Hosts"), ("cores", "Cores"),
+                           ("memory_gib", "Memory GiB"), ("vms_on", "VMs on"), ("verdict", "VCF 9.1 readiness")]))
+    req_rows = []
+    for m in d["models"]:
+        r = d["sizing"][m["id"]]["requirement"]
+        for c in r["components"]:
+            req_rows.append([m["label"], c["name"], c["deployment"], c["vms"], None, None, None, "included in the model total", r["source"]])
+        req_rows.append([m["label"], f"{m['label']} model total (Broadcom)", "first instance", r["base"]["vms"], r["base"]["vcpu"],
+                         r["base"]["ram_gb"], r["base"]["disk_gb"], "verified", r["source"]])
+        for e in r["extras"]:
+            req_rows.append([m["label"], e["name"], e["deployment"], e["vms"], e["vcpu"], e["ram_gb"], e["disk_gb"], e.get("confidence"), e.get("source")])
+        req_rows.append([m["label"], "Total", "", r["total"]["vms"], r["total"]["vcpu"], r["total"]["ram_gb"], r["total"]["disk_gb"], "", ""])
+    add("sizing-vcf91-management-requirement", "VCF 9.1 management components per deployment model (with the Supervisor control plane)",
+        (["Model", "Component", "Deployment", "VMs", "vCPU", "Memory GB", "Disk GB", "Basis", "Source"], req_rows))
+    fit_rows = []
+    for m in d["models"]:
+        res = d["sizing"][m["id"]]
+        for c in res["clusters"]:
+            fit_rows.append([m["label"], c["vcenter"], c["datacenter"], c["cluster"], c["hosts"], c["readiness"],
+                             c["alongside"]["verdict"], c["alongside"]["limits"], c["alongside"]["warnings"], c["alongside"]["cpu_headroom"],
+                             c["alongside"]["mem_headroom_gb"], c["dedicated"]["verdict"], c["dedicated"]["limits"], c["detected_mgmt"]])
+    add("sizing-vcf91-management-fit", "Every model on every cluster tagged Management (empty when none is tagged)",
+        (["Model", "vCenter", "Datacenter", "Cluster", "Hosts", "VCF 9.1 readiness", "Alongside today's VMs", "Alongside: limited by",
+          "Alongside: warnings", "Alongside: vCPU left", "Alongside: memory GB left", "Dedicated", "Dedicated: limited by",
+          "VMware management VMs"], fit_rows))
+    add("vmware-components", "VMware appliances recognised among the VMs", _pick(d["components"]["vms"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("vm", "VM"), ("component", "Component"),
+        ("group", "Group"), ("confidence", "Confidence"), ("evidence", "Evidence"), ("powerstate", "Power"), ("cpus", "vCPU"),
+        ("memory_gb", "Memory GB"), ("used_gb", "Used GB"), ("os", "Guest OS"), ("dns_name", "DNS name")]))
+
+    n = d["network"]
+    add("network-vlans", "VLANs in use per datacenter", _pick(n["vlans"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("vlan_id", "VLAN"), ("port_groups", "Port groups"), ("switches", "Switches"),
+        ("clusters", "Clusters"), ("vms", "VMs"), ("vms_on", "VMs on"), ("vm_nics", "VM NICs"), ("vmks", "VMkernel adapters"),
+        ("ips", "IP addresses"), ("subnets", "Subnets"), ("in_use", "In use")]))
+    add("network-port-groups", "Distributed and standard port groups", _pick(n["port_groups"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("switch_type", "Switch type"), ("switch", "Switch"), ("port_group", "Port group"),
+        ("cluster", "Cluster (standard)"), ("vlan_label", "VLAN"), ("vlan_type", "VLAN type"), ("vlan_values", "VLAN per host"),
+        ("clusters", "Clusters"), ("hosts", "Hosts"), ("vms", "VMs"), ("vm_nics", "VM NICs"), ("vmks", "VMkernel"), ("traffic", "VMkernel traffic"),
+        ("ips", "IP addresses"), ("subnets", "Subnets (/24)"), ("promiscuous", "Promiscuous"), ("forged_transmits", "Forged transmits"),
+        ("mac_changes", "MAC changes"), ("switch_mtu", "Switch MTU"), ("is_uplink", "Uplink port group")]))
+    add("network-ip-ranges", "IP ranges in use (VM subnets inferred at /24, VMkernel subnets exact)", _pick(n["subnets"], [
+        ("subnet", "Subnet"), ("kind", "Seen on"), ("scope", "Scope"), ("ips", "Addresses used"), ("usable", "Usable"), ("used_pct", "Used %"),
+        ("first", "First"), ("last", "Last"), ("vlans", "VLANs"), ("port_groups", "Port groups"), ("datacenters", "Datacenters"),
+        ("clusters", "Clusters"), ("vms", "VMs"), ("hosts", "Hosts"), ("gateways", "Gateways"), ("traffic", "Traffic"), ("mtus", "MTU")]))
+    add("network-vmkernel", "VMkernel networks per cluster and port group", _pick(n["vmkernel"]["networks"], [
+        ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("port_group", "Port group"), ("traffic", "Traffic"),
+        ("hosts", "Hosts"), ("devices", "Adapters"), ("subnets", "Subnets"), ("range", "Addresses"), ("gateways", "Gateways"),
+        ("mtus", "MTU"), ("switch_mtu", "Switch MTU"), ("vlans", "VLAN"), ("dhcp", "DHCP adapters"), ("switch", "Switch")]))
+    add("network-conflicts", "Network overlaps and conflicts", _pick(n["conflicts"], [
+        ("severity", "Severity"), ("title", "Issue"), ("object", "Object"), ("detail", "Detail"), ("datacenter", "Datacenter"),
+        ("cluster", "Cluster"), ("vlans", "VLANs"), ("port_groups", "Port groups"), ("kind", "Check")]))
+
+    if d["vcd"]:
+        v = d["vcd"]
+        add("vcd-tenants", "VMware Cloud Director tenants", _pick(v["tenants"], [
+            ("tenant", "Tenant"), ("orgs", "Organisations"), ("vdcs", "Org VDCs"), ("vdc_names", "Org VDC names"), ("vapps", "vApps"),
+            ("vms", "VMs"), ("vms_on", "VMs on"), ("vcpu_on", "vCPU on"), ("vram_on_gb", "vRAM on GB"), ("used_gb", "Used GB"),
+            ("networks", "Networks"), ("ips", "IP addresses"), ("clusters", "Clusters"), ("vms_blocked", "VMs on blocked clusters")]))
+        add("vcd-org-vdcs", "VCD Org VDCs with the allocation model inferred from their resource pools", _pick(v["vdcs"], [
+            ("tenant", "Tenant"), ("org", "Organisation"), ("vdc", "Org VDC"), ("allocation_model", "Allocation model"),
+            ("cpu_limit_ghz", "CPU limit GHz"), ("cpu_unlimited", "CPU unlimited"), ("cpu_reservation_ghz", "CPU reserved GHz"),
+            ("mem_limit_gb", "Memory limit GB"), ("mem_unlimited", "Memory unlimited"), ("mem_reservation_gb", "Memory reserved GB"),
+            ("vapps", "vApps"), ("vms", "VMs"), ("vms_on", "VMs on"), ("vcpu_on", "vCPU on"), ("vram_on_gb", "vRAM on GB"),
+            ("used_gb", "Used GB"), ("clusters", "Clusters"), ("vdc_uuid", "Org VDC UUID"), ("pvdc_uuid", "Provider VDC pool UUID")]))
+        add("vcd-vms", "VCD-managed VMs with their tenant, Org VDC and vApp", _pick(vcd.vms(cur, d["settings"]), [
+            ("tenant", "Tenant"), ("org", "Organisation"), ("vdc", "Org VDC"), ("vapp", "vApp"), ("vm", "VM (vCenter)"),
+            ("vcd_name", "VM (VCD)"), ("powerstate", "Power"), ("cpus", "vCPU"), ("memory_gb", "Memory GB"), ("used_gb", "Used GB"),
+            ("os", "Guest OS"), ("networks", "Networks"), ("ips", "IP addresses"), ("cluster", "Cluster"), ("host", "Host"),
+            ("readiness", "VCF 9.1 readiness")]))
+
+    for entity, desc in (("hosts", "Host inventory"), ("vms", "Virtual machine inventory")):
+        e = grid.ENTITIES[entity]
+        add(f"inventory-{entity}", desc, (
+            [c.label + (" (MiB)" if c.fmt == "mib" else " (%)" if c.fmt == "pct" else " (MHz)" if c.fmt == "mhz" else "") for c in e.columns],
+            [list(r) for r in cur.execute(f'SELECT {", ".join(chr(34) + c.key + chr(34) for c in e.columns)} FROM "{e.table}"').fetchall()]))
+    return out
+
+
+# ---- bundle ----------------------------------------------------------------------------------------------------
+
+def _readme(d: dict[str, Any], files: list[tuple[str, str]]) -> str:
+    p = d["project"]
+    lines = [
+        f"VEAT assessment bundle - {p['name']}",
+        "=" * (26 + len(p["name"])),
+        "",
+        f"Customer:        {p.get('customer') or '-'}",
+        f"Prepared by:     {d['settings'].get('report_prepared_by') or '-'}",
+        f"Generated:       {d['generated'].strftime('%Y-%m-%d %H:%M')} with VEAT {d['version']}, reference pack {d['refpack']}",
+        f"Targets:         vSphere {d['settings']['target_version']}, {d['readiness']['release']['label']}",
+        f"Data:            {len(d['sources'])} export(s): "
+        + ", ".join(f"{s['vcenter']} ({deck.iso(s['exported_at']) or 'date unknown'})" for s in d["sources"]),
+        "",
+        "Contents",
+        "--------",
+    ]
+    width = max(len(f) for f, _ in files) + 2
+    lines += [f"  {f.ljust(width)}{desc}" for f, desc in files]
+    lines += [
+        "",
+        "Notes",
+        "-----",
+        "* CSV files are UTF-8 with a byte-order mark and open directly in Excel. Lists inside a cell are separated by '; '.",
+        "* Text that starts like a spreadsheet formula (=, +, -, @) is prefixed with an apostrophe.",
+        "* Usage figures are the single sample RVTools took at export time; allocation figures do not depend on it.",
+        "* 'indicative' reference entries must be confirmed in the Broadcom Compatibility Guide before a design decision.",
+        "* VM subnets are inferred at /24 from the addresses VMware Tools reports (RVTools has no VM netmask).",
+        "",
+    ]
+    return "\r\n".join(lines)
+
+
+def build(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> tuple[str, bytes]:
+    """(file name, ZIP bytes) of the whole reporting bundle."""
+    d = collect(cur, project, s)
+    stamp = d["generated"].strftime("%Y-%m-%d")
+    name = slug(project["name"])
+    base = f"veat-{name}-{stamp}"
+    csvs = csv_files(cur, d)
+    pptx_name = f"{name}-presentation.pptx"
+    xlsx_name = f"{name}-workbook.xlsx"
+    index = [(pptx_name, "Executive presentation: current state, findings, next steps; appendix with detail tables"),
+             (xlsx_name, "Assessment workbook: every analysis on its own formatted sheet"),
+             *[(f"csv/{name}", desc) for name, desc, _ in csvs]]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        z.writestr(f"{base}/README.txt", _readme(d, index))
+        z.writestr(f"{base}/{pptx_name}", deck.build(d))
+        z.writestr(f"{base}/{xlsx_name}", report.build(cur, project, s))
+        for name, _, content in csvs:
+            z.writestr(f"{base}/csv/{name}", content)
+    return f"{base}.zip", buf.getvalue()
+
+
+def presentation(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> tuple[str, bytes]:
+    d = collect(cur, project, s)
+    return f"{slug(project['name'])}-presentation.pptx", deck.build(d)

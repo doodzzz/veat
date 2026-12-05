@@ -1,0 +1,243 @@
+"""Assessment workbook export (.xlsx)."""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterable
+from datetime import date, datetime
+from typing import Any
+
+import duckdb
+import xlsxwriter
+
+from . import mgmt, network, queries, refdata, roles, vcd
+
+_SEV_COLORS = {"critical": "#D03B3B", "high": "#EC835A", "medium": "#FAB219", "low": "#86B6EF", "info": "#C3C2B7",
+               "blocker": "#D03B3B", "blocked": "#D03B3B", "remediate": "#EC835A", "review": "#FAB219", "ready": "#0CA30C",
+               "discontinued": "#D03B3B", "not_supported": "#D03B3B", "deprecated": "#FAB219", "supported": "#0CA30C",
+               "conflict": "#D03B3B", "warning": "#FAB219"}
+
+
+class _Book:
+    def __init__(self) -> None:
+        self.buf = io.BytesIO()
+        self.wb = xlsxwriter.Workbook(self.buf, {"in_memory": True, "remove_timezone": True,
+                                                 "default_date_format": "yyyy-mm-dd"})
+        self.h = self.wb.add_format({"bold": True, "bg_color": "#1F2A37", "font_color": "#FFFFFF", "border": 0, "valign": "vcenter"})
+        self.title = self.wb.add_format({"bold": True, "font_size": 16})
+        self.label = self.wb.add_format({"bold": True, "font_color": "#52514E"})
+        self.wrap = self.wb.add_format({"text_wrap": True, "valign": "top"})
+        self._badge: dict[str, Any] = {}
+
+    def badge(self, value: str) -> Any:
+        if value not in self._badge:
+            dark = value in ("medium", "review", "deprecated", "low", "info", "warning")
+            self._badge[value] = self.wb.add_format({"bg_color": _SEV_COLORS[value], "bold": True,
+                                                     "font_color": "#0B0B0B" if dark else "#FFFFFF"})
+        return self._badge[value]
+
+    def table(self, name: str, headers: list[str], data: Iterable[Iterable[Any]], widths: list[int] | None = None) -> None:
+        ws = self.wb.add_worksheet(name[:31])
+        ws.freeze_panes(1, 0)
+        ws.write_row(0, 0, headers, self.h)
+        n = 0
+        for n, row in enumerate(data, start=1):
+            for col, value in enumerate(row):
+                if isinstance(value, str) and value in _SEV_COLORS:
+                    ws.write_string(n, col, value, self.badge(value))
+                elif isinstance(value, (datetime, date)):
+                    ws.write_datetime(n, col, value)
+                elif isinstance(value, (list, tuple)):
+                    ws.write_string(n, col, ", ".join(str(v) for v in value))
+                elif value is None:
+                    continue
+                else:
+                    ws.write(n, col, value)
+        if n:
+            ws.autofilter(0, 0, n, len(headers) - 1)
+        for col, header in enumerate(headers):
+            ws.set_column(col, col, (widths[col] if widths and col < len(widths) else max(12, min(48, len(header) + 6))))
+
+    def close(self) -> bytes:
+        self.wb.close()
+        return self.buf.getvalue()
+
+
+def _pick(items: list[dict], keys: list[str]) -> Iterable[list[Any]]:
+    for item in items:
+        yield [item.get(k) for k in keys]
+
+
+def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dict[str, Any]) -> bytes:
+    book = _Book()
+    ov = queries.overview(cur)
+    t = ov["totals"]
+    ready = queries.readiness(cur, settings)
+    compat = queries.compatibility(cur, settings)
+    cap = queries.capacity(cur, settings)
+    lic = queries.licensing(cur)
+    pack = refdata.load()
+
+    ws = book.wb.add_worksheet("Summary")
+    ws.set_column(0, 0, 36)
+    ws.set_column(1, 1, 28)
+    ws.set_column(2, 2, 60)
+    ws.write(0, 0, f"VEAT assessment - {project['name']}", book.title)
+    lines: list[tuple[str, Any]] = [
+        ("Customer", project.get("customer") or "-"), ("Generated", datetime.now().strftime("%Y-%m-%d %H:%M")),
+        ("Target vSphere release", settings["target_version"]), ("VCF target release", ready["release"]["label"]),
+        ("Reference data pack", pack["version"]), ("", ""),
+        ("vCenter Servers", t["vcenters"]), ("Clusters", t["clusters"]), ("Hosts", t["hosts"]),
+        ("Physical cores", t["cores"]), ("Physical memory (GiB)", t["memory_gib"]), ("VMs (excluding templates)", t["vms"]),
+        ("VMs powered on", t["vms_on"]), ("vCPU allocated (powered on)", t["vcpus_on"]), ("vRAM allocated (GiB)", t["vram_on_gib"]),
+        ("vCPU : pCore", t["vcpu_ratio"]), ("vRAM : RAM", t["mem_ratio"]), ("Datastore capacity (TiB)", t["ds_capacity_tib"]),
+        ("Datastore used (TiB)", t["ds_used_tib"]), ("VCF licensed cores (16-core minimum per CPU)", lic["totals"]["licensed_cores"]),
+        ("", ""),
+    ]
+    lines += [(f"Health findings - {sev}", ov["severity"].get(sev, 0)) for sev in ("critical", "high", "medium", "low", "info")]
+    lines += [("", "")]
+    lines += [(f"VCF 9.1 clusters - {v}", ov["readiness"]["clusters"].get(v, 0)) for v in ("blocked", "remediate", "review", "ready")]
+    lines += [(f"VCF 9.1 findings - {v}", ov["readiness"]["findings"].get(v, 0)) for v in ("blocker", "remediate", "review")]
+    for i, (k, v) in enumerate(lines, start=2):
+        ws.write(i, 0, k, book.label)
+        if v is not None:
+            ws.write(i, 1, v)
+    ws.write(len(lines) + 3, 0, "Scope note", book.label)
+    ws.write(len(lines) + 3, 2, "Usage figures are the single sample RVTools took at export time. Compatibility entries marked "
+             "'indicative' must be confirmed in the Broadcom Compatibility Guide.", book.wrap)
+
+    book.table("VCF 9.1 clusters",
+               ["Cluster", "Datacenter", "vCenter", "Verdict", "Blockers", "Remediations", "Reviews", "Hosts", "VMs on", "ESXi",
+                "CPU families", "Upgrade path", "Blocking reasons", "Remediation reasons"],
+               ([c["cluster"], c["datacenter"], c["vcenter"], c["verdict"], c["blockers"], c["remediations"], c["reviews"],
+                 c["hosts"], c["vms_on"], c["esx_versions"], c["cpu_families"], " → ".join(c["path"]),
+                 c["blocker_titles"], c["remediate_titles"]] for c in ready["clusters"]),
+               [22, 16, 22, 12, 9, 12, 9, 7, 8, 18, 30, 34, 60, 60])
+    book.table("VCF 9.1 checks",
+               ["Impact", "Rule", "Check", "Category", "Findings", "Clusters", "Why it matters", "Recommendation", "Reference"],
+               _pick(ready["rules"], ["readiness", "id", "title", "category", "n", "clusters", "description", "recommendation", "reference"]),
+               [11, 22, 46, 16, 9, 9, 70, 70, 40])
+    book.table("VCF 9.1 checklist", ["Area", "Item", "Impact", "Status", "Note", "Why", "How to verify"],
+               _pick(ready["checklist"], ["area", "title", "impact", "status", "note", "why", "verify"]), [14, 60, 11, 10, 30, 70, 60])
+
+    versions = compat["versions"]
+    book.table("CPU compatibility", ["CPU model", "Family", "Codename", "Hosts", "Cores", "Clusters"] + [f"vSphere {v}" for v in versions] + ["Confidence", "Note"],
+               ([c["cpu_model"], c["family"], c["codename"], c["hosts"], c["cores"], c["clusters"]] + [c["status"][v] for v in versions]
+                + [c["confidence"], c["note"]] for c in compat["cpus"]), [44, 30, 26, 7, 7, 34] + [14] * len(versions) + [12, 70])
+    book.table("Device compatibility", ["Driver", "Kind", "Device family", "Devices", "Hosts", "Clusters"] + [f"vSphere {v}" for v in versions] + ["Confidence", "Note"],
+               ([d["driver"], d["kind"], d["family"] or d["models"], d["devices"], d["hosts"], d["clusters"]] + [d["status"][v] for v in versions]
+                + [d["confidence"], d["note"]] for d in compat["devices"]), [16, 7, 40, 9, 7, 34] + [14] * len(versions) + [12, 70])
+    book.table("Guest OS", ["Guest OS", "VMs", "Powered on", "Vendor end of support"] + [f"vSphere {v}" for v in versions],
+               ([g["os"], g["vms"], g["vms_on"], g["vendor_eol"]] + [g["status"][v] for v in versions] for g in compat["guests"]),
+               [50, 8, 11, 20] + [14] * len(versions))
+
+    role_label = roles.LABELS
+    book.table("Cluster roles", ["Cluster", "Datacenter", "vCenter", "Roles", "Suggested", "Why suggested", "Hosts", "Cores",
+                                 "Memory GiB", "VMs on", "VCF 9.1 readiness"],
+               ([r["cluster"], r["datacenter"], r["vcenter"], ", ".join(role_label[t] for t in r["tags"]) or "(not tagged)",
+                 ", ".join(role_label[t] for t in r["suggested"]), r["reason"], r["hosts"], r["cores"], r["memory_gib"], r["vms_on"],
+                 r["verdict"]] for r in roles.listing(cur)),
+               [22, 16, 22, 30, 30, 70, 7, 7, 11, 8, 16])
+    book.table("Cluster capacity",
+               ["Cluster", "Datacenter", "Hosts", "Cores", "Memory GiB", "VMs on", "vCPU", "vRAM GiB", "vCPU:pCore", "vRAM:RAM", "CPU used %",
+                "Memory used %", "CPU after host loss %", "Memory after host loss %", "vCPU headroom", "vRAM headroom GiB",
+                "Additional average VMs", "Constraint", "Storage used %", "HA", "DRS", "Roles"],
+               ([*row, ", ".join(role_label[t] for t in c["tags"])] for c, row in zip(cap["clusters"], _pick(cap["clusters"], [
+                   "cluster", "datacenter", "hosts", "cores", "memory_gib", "vms_on", "vcpus_on", "vram_on_gib", "vcpu_ratio", "mem_ratio",
+                   "cpu_used_pct", "mem_used_pct", "n1_cpu_pct", "n1_mem_pct", "vcpu_headroom", "vram_headroom_gib", "vm_slots",
+                   "constraint", "ds_used_pct", "ha_enabled", "drs_enabled"]))))
+    book.table("Licensing", ["Cluster", "Datacenter", "Hosts", "Sockets", "Physical cores", "Licensed cores", "Cores on VCF-eligible CPUs", "Current licenses"],
+               _pick(lic["clusters"], ["cluster", "datacenter", "hosts", "sockets", "cores", "licensed_cores", "eligible_cores", "current_licenses"]),
+               [24, 16, 7, 9, 14, 14, 24, 50])
+
+    fit_rows = []
+    for m in refdata.mgmt_sizing()["models"]:
+        res = mgmt.sizing(cur, {"model": m["id"]}, settings)
+        req = res["requirement"]["total"]
+        for c in res["clusters"]:
+            fit_rows.append([m["label"], req["vcpu"], req["ram_gb"], req["disk_gb"], c["cluster"], c["datacenter"], c["hosts"],
+                             c["readiness"], c["alongside"]["verdict"], ", ".join(c["alongside"]["limits"]), c["alongside"]["cpu_headroom"],
+                             c["alongside"]["mem_headroom_gb"], c["dedicated"]["verdict"], ", ".join(c["dedicated"]["limits"]),
+                             c["detected_mgmt"]])
+    if not fit_rows:
+        fit_rows = [["No cluster is tagged for management. Tag candidates in Plan › Cluster roles, then export again."]]
+    book.table("VCF 9.1 management fit",
+               ["Model (first instance)", "Need vCPU", "Need memory GB", "Need disk GB", "Cluster", "Datacenter", "Hosts", "VCF 9.1 readiness",
+                "Alongside today's VMs", "Alongside: limited by", "Alongside: vCPU left", "Alongside: memory GB left",
+                "Dedicated cluster", "Dedicated: limited by", "VMware management VMs detected"],
+               fit_rows, [26, 10, 14, 12, 22, 16, 7, 16, 20, 34, 16, 20, 20, 34, 16])
+    comps = mgmt.components(cur)
+    book.table("VMware components",
+               ["Component", "Group", "VM", "Cluster", "Host", "Power", "vCPU", "Memory GB", "Used GB", "Confidence", "Evidence",
+                "Guest OS", "Annotation"],
+               _pick(comps["vms"], ["component", "group", "vm", "cluster", "host", "powerstate", "cpus", "memory_gb", "used_gb",
+                                    "confidence", "evidence", "os", "annotation"]),
+               [34, 22, 36, 20, 30, 11, 6, 10, 9, 11, 26, 36, 40])
+
+    net = network.overview(cur, 24)
+    book.table("Network VLANs", ["Datacenter", "VLAN", "Port groups", "Switches", "Clusters", "VM NICs", "VMs", "VMkernel adapters",
+                                 "IP addresses", "Subnets (VMs /24, VMkernel exact)", "vCenter"],
+               _pick(net["vlans"], ["datacenter", "vlan_id", "port_groups", "switches", "clusters", "vm_nics", "vms", "vmks", "ips",
+                                    "subnets", "vcenter"]), [16, 7, 40, 24, 34, 9, 7, 10, 10, 40, 22])
+    book.table("Network port groups", ["Port group", "Switch", "Type", "VLAN", "VLAN type", "Cluster (standard)", "Clusters", "Hosts",
+                                       "VM NICs", "VMs", "VMkernel", "IP addresses", "Subnets (/24)", "Promiscuous", "Forged transmits",
+                                       "MAC changes", "Datacenter", "vCenter"],
+               _pick(net["port_groups"], ["port_group", "switch", "switch_type", "vlan_label", "vlan_type", "cluster", "clusters", "hosts",
+                                          "vm_nics", "vms", "vmks", "ips", "subnets", "promiscuous", "forged_transmits", "mac_changes",
+                                          "datacenter", "vcenter"]),
+               [34, 22, 6, 14, 10, 18, 30, 7, 9, 7, 9, 10, 30, 11, 11, 11, 16, 22])
+    book.table("Network IP ranges", ["Subnet", "Source", "Scope", "IPs used", "Usable", "Used %", "First", "Last", "VLANs", "Port groups",
+                                     "Datacenters", "Clusters", "Gateways", "Traffic"],
+               _pick(net["subnets"], ["subnet", "kind", "scope", "ips", "usable", "used_pct", "first", "last", "vlans", "port_groups",
+                                      "datacenters", "clusters", "gateways", "traffic"]),
+               [18, 10, 12, 9, 8, 8, 15, 15, 16, 40, 16, 34, 16, 16])
+    book.table("Network VMkernel", ["Cluster", "Port group", "Traffic", "Hosts", "Adapters", "Subnets", "Range", "Gateways", "MTU",
+                                    "Switch MTU", "VLAN", "DHCP", "Switch", "Datacenter"],
+               _pick(net["vmkernel"]["networks"], ["cluster", "port_group", "traffic", "hosts", "devices", "subnets", "range", "gateways",
+                                                   "mtus", "switch_mtu", "vlans", "dhcp", "switch", "datacenter"]),
+               [22, 26, 16, 7, 12, 18, 30, 16, 10, 10, 8, 6, 22, 16])
+    book.table("Network conflicts", ["Severity", "Issue", "Object", "Detail", "Datacenter", "Cluster", "VLANs", "Port groups"],
+               _pick(net["conflicts"], ["severity", "title", "object", "detail", "datacenter", "cluster", "vlans", "port_groups"]),
+               [10, 40, 36, 100, 16, 22, 12, 40])
+
+    if settings.get("vcd_enabled"):
+        v = vcd.overview(cur, settings)
+        book.table("VCD tenants", ["Tenant", "Organisations", "Org VDCs", "vApps", "VMs", "VMs on", "vCPU on", "vRAM on GB", "Used GB",
+                                   "Networks", "IP addresses", "Clusters", "VMs on blocked clusters", "vCenter"],
+                   _pick(v["tenants"], ["tenant", "orgs", "vdcs", "vapps", "vms", "vms_on", "vcpu_on", "vram_on_gb", "used_gb", "networks",
+                                        "ips", "clusters", "vms_blocked", "vcenters"]),
+                   [26, 26, 9, 7, 7, 8, 8, 11, 10, 9, 11, 24, 14, 22])
+        book.table("VCD Org VDCs", ["Tenant", "Org VDC", "Allocation model (inferred)", "CPU limit GHz", "CPU reserved GHz", "Memory limit GB",
+                                    "Memory reserved GB", "vApps", "VMs", "VMs on", "vCPU on", "vRAM on GB", "Used GB", "Clusters",
+                                    "Org VDC UUID", "Provider VDC pool UUID"],
+                   ([d["tenant"], d["vdc"], d["allocation_model"], "unlimited" if d["cpu_unlimited"] else d["cpu_limit_ghz"],
+                     d["cpu_reservation_ghz"], "unlimited" if d["mem_unlimited"] else d["mem_limit_gb"], d["mem_reservation_gb"], d["vapps"],
+                     d["vms"], d["vms_on"], d["vcpu_on"], d["vram_on_gb"], d["used_gb"], d["clusters"], d["vdc_uuid"], d["pvdc_uuid"]]
+                    for d in v["vdcs"]),
+                   [24, 26, 24, 12, 14, 14, 16, 7, 7, 8, 8, 11, 10, 22, 38, 38])
+        book.table("VCD VMs", ["Tenant", "Organisation", "Org VDC", "vApp", "VM (vCenter)", "VM (VCD)", "Power", "vCPU", "Memory GB",
+                               "Used GB", "Guest OS", "Networks", "IP addresses", "Cluster", "Host", "VCF 9.1 readiness"],
+                   _pick(vcd.vms(cur, settings), ["tenant", "org", "vdc", "vapp", "vm", "vcd_name", "powerstate", "cpus", "memory_gb",
+                                                  "used_gb", "os", "networks", "ips", "cluster", "host", "readiness"]),
+                   [22, 22, 24, 18, 34, 28, 11, 6, 10, 9, 36, 34, 20, 18, 30, 14])
+
+    def stream(sql: str) -> Iterable[tuple]:
+        res = cur.execute(sql)
+        while chunk := res.fetchmany(5000):
+            yield from chunk
+
+    book.table("Hosts", ["Host", "Cluster", "Datacenter", "Vendor", "Model", "CPU model", "CPU family", "CPU status (target)", "CPU status (VCF 9.1)",
+                         "Sockets", "Cores", "Memory GiB", "CPU %", "Memory %", "VMs on", "ESXi", "Build", "NICs >=10GbE", "VCF verdict"],
+               stream("""SELECT h.host, h.cluster, h.datacenter, h.vendor, h.model, h.cpu_model, h.cpu_family, h.cpu_status, h.cpu_status_vcf,
+                                h.num_cpu, h.num_cores, h.memory_gib, h.cpu_usage_pct, h.memory_usage_pct, h.vms_on, h.esx_label, h.esx_build,
+                                h.nics_10g, r.verdict
+                         FROM host_x h LEFT JOIN host_readiness r USING (source_id, host) ORDER BY h.datacenter, h.cluster, h.host"""),
+               [36, 20, 14, 14, 24, 44, 30, 18, 18, 8, 7, 11, 7, 9, 8, 12, 11, 12, 12])
+    book.table("Findings", ["Severity", "VCF 9.1 impact", "Category", "Finding", "Object type", "Object", "Cluster", "Host", "Detail", "Rule"],
+               stream("""SELECT severity, readiness, category, title, object_type, object, cluster, host, detail, rule_id
+                         FROM finding_v ORDER BY severity_rank, title, object LIMIT 500000"""),
+               [10, 13, 16, 46, 11, 36, 20, 34, 90, 22])
+    book.table("Rule catalogue", ["Rule", "Title", "Category", "Default severity", "VCF 9.1 impact", "Tracks", "Description", "Recommendation", "Reference"],
+               stream("SELECT id, title, category, severity, readiness, array_to_string(tracks, ', '), description, recommendation, reference FROM rule ORDER BY id"),
+               [22, 46, 16, 14, 13, 16, 70, 70, 40])
+    return book.close()

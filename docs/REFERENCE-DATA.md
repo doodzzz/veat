@@ -1,0 +1,91 @@
+# Reference data pack
+
+Compatibility and lifecycle knowledge is not hard-coded. It lives in a JSON pack:
+`backend/veat/data/refpack.json` is the baseline shipped with each build; an imported pack is stored as
+`refpack.json` in the data directory and takes precedence.
+
+## Why a pack
+
+Broadcom revises support statements between releases (Skylake-SP moved from discontinued to deprecated for
+9.x in KB 428874, for example), and new ESXi builds appear monthly. An air-gapped appliance must be able to
+take those corrections without a software upgrade, and an assessor must be able to see — and override —
+exactly what the tool believes.
+
+## Contents
+
+| Section | Used for |
+|---|---|
+| `versions` | The vSphere releases offered as compatibility targets |
+| `cpu[]` | CPU family rules: `match` (regular expression on the lower-cased RVTools "CPU Model"), family, codename and a status per release: `supported`, `deprecated`, `discontinued`, `not_supported` |
+| `drivers[]` | I/O device rules matched on the driver name from vNIC / vHBA, with a status per release (`review` means "depends on the exact model") |
+| `guest_os[]` | Guest OS rules: status per release (`deprecated`, `terminated`) and the vendor's end-of-support date |
+| `lifecycle[]` | ESXi general-support end dates per major release |
+| `esx_builds[]` | Build number → release label and release date (for labels and the back-in-time check) |
+| `vcenter_builds[]` | vCenter build → release label (8.0 U3 … U3k, 9.0.x, 9.1.x), the version string RVTools shows and the release date (KB 326316); used by import and convergence |
+| `upgrade_paths` | Minimum source release for a direct upgrade to each target |
+| `virtual_hardware` | Highest virtual hardware version each release creates |
+| `vcf` | VCF 9.1 releases and GA dates, minimum versions, host and NIC minimums, licensing constants, the manual checklist, and `mgmt_sizing` (below) |
+| `vcf.mgmt_sizing` | VCF 9.1 management component sizing for the Sizing page: Broadcom's fleet sizing models (Simple, High availability Small / Medium / Large) with their published vCPU, memory and disk totals for the first and for an additional VCF instance, the components and node counts of each model, the largest VM, optional add-ons (NSX Edge cluster, log management, real-time metrics, VCF Operations for networks, Avi controllers) and vCenter / NSX Manager appliance sizes for workload domains |
+| `vcf.mgmt_sizing.supervisor` | vSphere Supervisor control plane: VMs per model (1 simple, 3 high availability), sizes Tiny / Small / Medium / Large (vCPU, memory, disk) and the default size; added on top of Broadcom's model totals |
+| `vcf.converge_import` | VCF 9.1 import and convergence rules: minimum vCenter, ESX, NSX and VDS versions per path, management-domain host minimums, per-release lists of 8.0 U3 patches that cannot (or are not confirmed to) be converged or imported, the manual prerequisites (`conv-*`) and the source documents |
+| `vmware_components[]` | Signatures that recognise VMware appliances among the VMs (vCenter, NSX Manager and Edge, SDDC Manager, VCD cells, VCF/Aria Operations, logs, networks, Automation, HCX, SRM, vCLS, …): RE2 patterns for the annotation, the VM or DNS name and the guest OS, and whether the component can be replaced by a VCF management component |
+| `sources` | The documents the entries were taken from |
+
+Rules are evaluated in list order; the first match wins, so specific patterns go before general ones
+(`E5-…v4` before `E5-…`). For `vmware_components` the strongest evidence wins first (annotation, then name
+with the expected guest OS, then a distinctive name alone) and list order breaks ties, which is why
+*VCF Operations for logs* is listed before *VCF Operations*. Packs that predate these two sections still
+load: the sizing and detection data then come from the bundled pack.
+
+## Confidence
+
+Every entry has `"confidence": "verified"` or `"indicative"` and a `source`.
+
+- **verified** — read from the cited Broadcom document when the pack was built. The baseline's verified
+  entries are: the VCF 9.x CPU deprecated/discontinued lists (KB 318697, KB 428874), the ESX 9.1 device
+  deprecations (VCF 9.1 Product Support Notes), the vSphere 9.0 guest OS changes, the ESXi build table
+  (KB 2143832) and the VCF 9.1 back-in-time rule (KB 450972).
+- **verified** (management sizing) — the per-model totals, components and node counts of the VCF 9.1 fleet
+  sizing models (VCF 9.1 design guide, checked 2026-10-08) and the vCenter / NSX Manager appliance sizes.
+- **indicative** — best knowledge, not re-checked line by line: CPU status on vSphere 7.0 and 8.0, the
+  devices removed in 7.0/8.0, minimum releases for newer CPUs, vendor OS end-of-support dates, the per-node
+  sizes shown next to each management component (they do not always add up to Broadcom's published totals),
+  and the optional add-on footprints. The UI labels these and tells the reader to confirm them. For a
+  specific design, the *Management Domain Sizing* tab of the VCF Planning and Preparation Workbook is
+  authoritative.
+
+Known gaps, by design: the pack does not contain the per-device PCI ID lists attached to KB 391170
+(ESX 9.0 restricted and end-of-life devices), nor server-model certification. RVTools does not export PCI
+IDs or exact adapter models for NICs, so those must be confirmed in the Broadcom Compatibility Guide.
+
+## Updating
+
+**Offline.** *System › Download active pack*, edit it (or obtain a newer one) on a connected machine,
+then *System › Import pack*. From the shell: `python -m veat refdata pack.json`.
+
+**Online.** Set the mode to Online and enter a URL under *System*, then *Refresh from URL*. The URL is
+any HTTPS location you control that serves the JSON — an internal web server or an artifact repository.
+VEAT never contacts a vendor service and has no default URL.
+
+A pack is validated before it is activated (schema version, required sections, every regular expression
+compiles); an invalid pack is rejected and the current one stays active. Projects are re-analysed
+automatically the next time they are opened after the pack version changes. *Revert to bundled* removes
+the imported pack.
+
+When you change entries, bump `version` (it is what triggers re-analysis) and set `released`.
+
+## Example: recording a change in CPU support
+
+```json
+{"id": "intel-clx", "vendor": "Intel", "family": "Xeon Scalable 2nd Gen (x2xx)", "codename": "Cascade Lake",
+ "match": "(platinum|gold|silver|bronze)\\s+\\d2\\d\\d",
+ "status": {"7.0": "supported", "8.0": "supported", "9.0": "deprecated", "9.1": "deprecated"},
+ "confidence": "verified", "source": "kb318697",
+ "note": "Deprecated in VCF 9.x: installer warns; planned to be discontinued in the next major release."}
+```
+
+To add a release (say 9.2): append it to `versions`, add a `"9.2"` status to every `cpu` entry (a CPU
+without one is reported as unknown) and to the `drivers` and `guest_os` entries that are not simply
+supported, add its `upgrade_paths` and `virtual_hardware` entries, and import the pack. The new target
+appears in the Compatibility page and project settings without a code change. (The VCF readiness track is
+evaluated against 9.1 specifically.)

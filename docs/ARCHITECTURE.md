@@ -1,0 +1,190 @@
+# VEAT architecture
+
+## Design goals
+
+1. **One appliance, no moving parts.** A single Python process serves the API and the prebuilt UI. No
+   external database, cache, queue or Node runtime.
+2. **Analysis is SQL.** Everything derived from an RVTools export — typing, enrichment, rules, roll-ups,
+   grids — is a vectorised query inside DuckDB. Python orchestrates; it does not loop over rows.
+3. **Knowledge is data.** Compatibility and lifecycle facts live in a versioned JSON reference pack, not in
+   code, so they can be reviewed, corrected and updated on an air-gapped appliance.
+4. **Rules are declarative.** A rule is one SQL query plus its explanation and recommendation.
+
+## Components
+
+| Path | Responsibility |
+|---|---|
+| `veat/app.py` | FastAPI application: routers, security headers, cross-origin guard, static UI with SPA fallback |
+| `veat/auth.py` | Single administrator: scrypt hash, server-side sessions, login throttle |
+| `veat/meta.py` | SQLite (stdlib): project list, cached headline stats, sessions, appliance settings |
+| `veat/store.py` | One DuckDB file per project; cached connection, per-request cursor, per-project write lock |
+| `veat/rvtools/schema.py` | Canonical schema: tab → table, column → type and header aliases |
+| `veat/rvtools/stage.py`, `importer.py` | Workbook → CSV with canonical headers → typed DuckDB tables |
+| `veat/analysis/mgmt.py` | VCF 9.1 management sizing: requirement from the reference pack, per-cluster facts, the alongside / dedicated checks, detected VMware components |
+| `veat/analysis/roles.py` | Cluster roles (`cluster_tag`, keyed by vCenter + cluster name so it survives re-imports) and suggestions from detected appliances |
+| `veat/analysis/network.py` | Port groups (`pg_x`), VM adapters (`nic_x`), VM addresses (`vm_ip`), VMkernel adapters (`vmk_x`); VLAN, port group, IP range and VMkernel read models and the conflict checks |
+| `veat/analysis/vcd.py` | VMware Cloud Director tenants: `vcd_vm` parsed from resource pool and folder names; tenant grouping (by settings) at query time |
+| `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
+| `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
+| `veat/analysis/bundle.py` | Reporting bundle: collects every read model once, writes the numbered CSV files, the README index, the workbook and the presentation into one ZIP |
+| `veat/analysis/deck.py` | Executive presentation (python-pptx): message titles, native charts and tables, next steps derived from the findings, appendix tables paginated evenly |
+| `veat/analysis/refdata.py` | Load, validate, install and register the reference pack |
+| `veat/analysis/derive.py` | Enriched tables `vm_x`, `host_x`, `cluster_x`, `datastore_x` and lookups; VMware appliance recognition (`vm_vmw`: one combined pattern picks candidates, which are then scored against every signature in the pack) |
+| `veat/analysis/rules.py` | The rule catalogue |
+| `veat/analysis/engine.py` | Analysis run: register pack → derive → run rules → readiness roll-up → stats |
+| `veat/analysis/readiness.py` | Host and cluster VCF 9.1 verdicts |
+| `veat/analysis/queries.py` | Read models for each page (overview, topology, capacity, compatibility, readiness, sizing …) |
+| `veat/analysis/grid.py` | Generic server-side grid: entity definitions, filtering, sorting, paging, CSV export |
+| `veat/analysis/report.py` | Excel workbook (also inside the reporting bundle) |
+| `veat/api/*.py` | Thin HTTP layer over the above |
+| `frontend/src` | React + TypeScript single-page UI, custom SVG/CSS charts, no component framework. The look follows the Clarity design system (VCF Operations): its colour, spacing and type values are re-implemented in `styles.css` rather than loading `clr-ui` (whose class names would collide); Clarity City fonts in `src/fonts`, Clarity icon shapes in `components/clarityShapes.ts` |
+
+## Data flow
+
+```
+RVTools .xlsx ──calamine──> rows ──csv──> DuckDB read_csv (all VARCHAR)
+                                              │  TRY_CAST per column (schema.py)
+                                              ▼
+              raw tables: vm, vm_cpu, vm_mem, vm_disk, vm_nic, host, host_nic, host_hba,
+                          cluster, datastore, dvswitch, dvport, vswitch, vport, vmk, multipath …
+                                              │  derive.py (joins + reference pack lookups)
+                                              ▼
+              vm_x, host_x, cluster_x, datastore_x, ds_host, dvs_host, src_x
+                                              │  network.py, vcd.py
+                                              ▼
+              pg_x, nic_x, vm_ip, vmk_x, vcd_vm
+                                              │  rules.py (one INSERT … SELECT per rule)
+                                              ▼
+              finding, rule ──> finding_v ──> readiness_hit, host_readiness, cluster_readiness
+```
+
+Import and analysis run inside one transaction on a dedicated cursor. Readers use their own cursors and
+see a consistent snapshot (DuckDB MVCC), so the UI stays responsive during an import and never shows a
+half-analysed project. A failed import rolls back completely.
+
+### Import details
+
+- **Header matching.** Headers are normalised (case, punctuation, `#` → `num`, `%` → `pct`, `MB` → `MiB`)
+  and matched against aliases. Missing columns load as NULL; unknown columns are ignored. A tab is optional
+  unless marked `required` (vInfo and vHost); checks that need a missing tab simply find nothing.
+- **Typing.** All values arrive as text and are cast with `TRY_CAST`, tolerating thousands separators,
+  `%` signs, several date formats and Excel's float representation of integers.
+- **Scale.** Workbooks over 4 MB are staged by up to four worker processes (one sheet each, `spawn`
+  context). If worker processes are unavailable the import continues in-process.
+- **Identity.** A source is one vCenter. Importing a file whose vCenter already exists in the project
+  replaces that source. Every table carries `source_id`, so names may repeat across vCenters.
+
+### Analysis details
+
+- **Classification once per distinct value.** CPU models, guest OS names and drivers are matched against
+  the pack's regular expressions once per distinct string (a few dozen), then joined by equality.
+- **Tracks.** A rule belongs to one or more of `health`, `compat` (depends on the project's target vSphere
+  release) and `vcf` (always evaluated against 9.1). VCF rules also carry a `readiness` weight:
+  `blocker`, `remediate` or `review`.
+- **Verdicts.** A finding reaches a cluster directly, or through its distributed switch, a datastore its
+  hosts mount, or its vCenter. Host verdicts use host-level findings only. VM-level blockers count as
+  remediation at cluster level.
+- **Freshness.** Each project records the reference pack version and engine version it was analysed with.
+  Opening a project analysed with an older pack or engine re-analyses it first.
+- **Isolation.** A rule that raises a SQL error is recorded with its error and skipped; the run continues.
+- **User input survives re-analysis.** `checklist_state` and `cluster_tag` are created `IF NOT EXISTS` and never
+  rebuilt; cluster roles are keyed by vCenter and cluster name rather than `source_id`.
+- **Query-time views.** Sizing, networking (the VM subnet prefix is a request parameter) and VCD tenants (the
+  grouping mode and pattern are project settings) are computed when a page is read, from the derived tables,
+  so changing them never re-runs the analysis.
+
+### Networking details
+
+- A **distributed** port group is one row per switch; a **standard** port group one row per cluster, because it
+  is defined host by host (different VLANs across the hosts of a cluster are a conflict). The VLAN text is
+  parsed into access (1–4094), untagged (0), trunk (`0-4094`, ranges, or 4095 on a standard switch), none
+  (empty: NSX segments), private VLAN, and uplink port groups (`…-DVUplinks-…`).
+- **VM subnets are inferred.** RVTools records VM addresses without a mask, so VM addresses are grouped at a
+  prefix the user picks (/24 by default). VMkernel subnets come from the configured mask.
+- **Conflicts.** Duplicate addresses (on overlay segments only reported per subnet as reuse; across
+  datacenters as a warning), a subnet on several access VLANs in one datacenter, an address whose subnet is
+  the main subnet of a different VLAN's port group (one or two addresses only), link-local addresses, VMkernel
+  MTU above the switch MTU, and MTU / gateway / subnet / DHCP differences within a VMkernel network.
+
+### VMware Cloud Director details
+
+- An **Org VDC** is the last resource pool segment named `<name> (<uuid>)` that is not `System vDC (<uuid>)`; the
+  latter identifies the Provider VDC's pool. The **organisation** is the folder named `<name> (<uuid>)` just
+  above the folder carrying the Org VDC's UUID, and the **vApp** the one just below it.
+- **Allocation model** is inferred from the Org VDC pools: reservation equal to the limit → Reservation pool; a
+  reservation below the limit, or with no limit → Allocation pool; no reservation → Pay-As-You-Go or Flex.
+- **Tenant grouping:** *auto* (organisation, else Org VDC), *vdc*, or *prefix* (first capture group of a regular
+  expression on the Org VDC name; validated in Python and RE2; Org VDCs that do not match stay their own
+  tenant and are counted).
+
+### Import and convergence details
+
+- Paths: **converge** (VCF Installer: the vCenter and all its clusters become the management domain of a new
+  VCF instance) and **import** (VCF Operations: they become a workload domain of an existing fleet). Every check
+  carries a status per path (`fail`, `warn`, `info`, `pass`, `na`); a path is *fix first* with any failure,
+  *review* with warnings or open manual prerequisites, otherwise *ready*.
+- The vCenter release comes from the RVTools vSource build (or version + patch level) matched to the
+  `vcenter_builds` table; the 9.1.x release rules decide which 8.0 U3 patches can be converged or imported, and
+  the back-in-time rule rejects builds released after the target's GA.
+- The **recommended path**: the vCenter with management-tagged clusters, core management appliances or the most
+  hosts is the convergence candidate; every other vCenter is an import candidate. The management-domain cluster
+  is the one tagged Management, else the one running the vCenter VM, else the largest; its capacity is checked
+  with `mgmt.evaluate` for the chosen model plus the Supervisor control plane.
+
+### Core calculation
+
+`GET /api/cores` reads one small SQLite table instead of opening every project. Each analysis stamps the project's
+stats with `analysed_at`; when the stamp differs from the one stored with a project's host rows (or the project
+predates 1.4.0 and has none), the hosts are copied again from `host_x`. Customers are grouped by their name,
+case- and space-insensitive. Licensed cores per host are `CPUs × max(cores per CPU, vcf.min_cores_per_cpu_license)`.
+`GET /api/cores/hosts?customer=&project=` lists every host record with whether it counts in its customer's total.
+
+### Reporting bundle
+
+`GET /api/projects/{id}/report-bundle.zip` builds everything from one `bundle.collect()` pass (1,500 VMs: 2 s;
+20,000 VMs: 6.5 s). CSV files are UTF-8 with a BOM and CRLF line ends, lists joined with `; `, formula-like text
+prefixed with an apostrophe. The presentation alone is `GET …/report-deck.pptx`. Slide titles state the
+message; status is never shown by colour alone (each badge has a glyph). The *Prepared by* line is the
+query-time project setting `report_prepared_by`.
+
+## Extending
+
+**Add a rule** — append a `Rule` in `analysis/rules.py`:
+
+```python
+R("NET-EXAMPLE", "Title shown in the UI", "Network", "medium",
+  f"SELECT {HOST}, 'what is wrong on this object' AS detail, some_number AS value FROM host_x WHERE …",
+  "Why it matters.", "What to do.", ("health", "vcf"), "review", reference_url),
+```
+
+The query must return `source_id, object_type, object, datacenter, cluster, host, detail, value` (the
+`HOST`, `VM`, `CLUSTER` and `DS` preambles supply the first six) and may add a `severity` column for
+row-dependent severity. Add a planted defect to `scripts/gen_rvtools.py` and a line to
+`test_planted_defects_are_detected`, then bump `ENGINE_VERSION` so existing projects are re-analysed.
+
+**Add an RVTools column** — add one line to the tab in `rvtools/schema.py`
+(`canonical_name; type; Header|Older header`), and to the entity in `analysis/grid.py` to show it.
+
+**Add a threshold** — add it to `NUMERIC` in `analysis/settings.py`; it appears in project settings
+automatically and is available to rules as `s["key"]`.
+
+**Add a data source type** (for example a vCenter API collector or a different inventory export) —
+produce the same raw tables; everything downstream is unchanged.
+
+## Operational notes
+
+- One worker process owns the DuckDB files; concurrency comes from the thread pool. Do not run several
+  uvicorn workers against the same data directory.
+- Configuration is `/etc/veat/veat.conf` (INI, `veat/config.py`; `VEAT_CONFIG` points elsewhere):
+  `[server]` host, port, tls_cert, tls_key, http_redirect_port, log_level; `[paths]` data_dir, static_dir;
+  `[security]` session_hours; `[limits]` max_upload_mb, duckdb_threads, duckdb_memory; `[reference]` mode.
+  `VEAT_DATA_DIR`, `VEAT_STATIC_DIR`, `VEAT_HOST`, `VEAT_PORT` and `VEAT_MODE` override single values;
+  `VEAT_DEV=1` (or no configuration file) runs on 127.0.0.1:8443 with data in `.veat-dev/`.
+- Installed layout: code in `/opt/veat/releases/<version>` (`/opt/veat/current` is the active one), the
+  bundled Python runtime in `/opt/veat/python` (pinned in `packaging/python-runtime.txt`), the virtualenv built
+  from it in `/opt/veat/venv`, the UI served from `current/frontend/dist`. The service runs
+  `python -m veat` from `current/backend` as the `veat` account; `veat-admin` runs `python -m veat.cli` and
+  drops to that account itself for commands that touch the data directory.
+- Backup: stop the service (or accept a crash-consistent copy) and archive the data directory (`/var/lib/veat`).
+  `veat.db` is the project list; `projects/<id>/data.duckdb` is each project; `refpack.json` is an
+  imported reference pack, if any.

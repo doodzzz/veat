@@ -1,0 +1,467 @@
+{
+  "schema": 1,
+  "version": "2026.10.3",
+  "released": "2026-10-09",
+  "notes": "Baseline reference pack shipped with VEAT. 'verified' entries were checked against the cited Broadcom source on the release date; 'indicative' entries are best-knowledge and must be confirmed in the Broadcom Compatibility Guide before being used in a design decision.",
+  "versions": ["7.0", "8.0", "9.0", "9.1"],
+  "sources": {
+    "kb318697": "https://knowledge.broadcom.com/external/article/318697/cpu-support-deprecation-and-discontinuat.html",
+    "kb428874": "https://knowledge.broadcom.com/external/article/428874/deprecated-cpu-systems-servers-in-esx-9.html",
+    "kb391170": "https://knowledge.broadcom.com/external/article/391170/deprecated-devices-in-esxi-90-and-implic.html",
+    "kb450972": "https://knowledge.broadcom.com/external/article/450972/vsphere-and-vmware-cloud-foundation-vcf.html",
+    "vcf91_converge": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/deployment/converging-your-existing-vsphere-infrastructure-to-a-vcf-or-vvf-platform-/supported-and-not-supported-configurations.html",
+    "vcf91_import": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/building-your-private-cloud-infrastructure/working-with-workload-domains/import-an-existing-vcenter-to-create-a-workload-domain.html",
+    "kb326316": "https://knowledge.broadcom.com/external/article/326316/build-numbers-and-versions-of-vmware-vce.html",
+    "supervisor_sizes": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/vsphere-supervisor-installation-and-configuration/configuring-and-managing-a-supervisor-cluster/change-the-control-plane-size-on-a-supervisor-cluster.html",
+    "kb430625": "https://knowledge.broadcom.com/external/article/430625/upgrading-to-vcf-90-requires-distributed.html",
+    "kb313152": "https://knowledge.broadcom.com/external/article/313152/deprecation-of-legacy-bios-support-in-vs.html",
+    "kb2143832": "https://knowledge.broadcom.com/external/article?legacyId=2143832",
+    "vcf91psn": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-0-0-release-notes/vcf-91-product-support-notes.html",
+    "vsphere90new": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/release-notes/vmware-cloud-foundation-90-release-notes/platform-whats-new/whats-new-vsphere.html",
+    "vcf91converge": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/deployment/converging-your-existing-vsphere-infrastructure-to-a-vcf-or-vvf-platform-/supported-scenarios-to-converge-to-vcf.html",
+    "bcg": "https://compatibilityguide.broadcom.com/"
+  },
+  "cpu": [
+    {"id": "intel-xeon6", "vendor": "Intel", "family": "Xeon 6 (6900/6700/6500/6300)", "codename": "Granite Rapids / Sierra Forest", "match": "xeon\\(r\\)\\s+6\\d{3}[a-z]*\\b", "status": {"7.0": "not_supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 8.0 U3 or later."},
+    {"id": "intel-emr", "vendor": "Intel", "family": "Xeon Scalable 5th Gen (x5xx)", "codename": "Emerald Rapids", "match": "(platinum|gold|silver|bronze)\\s+\\d5\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 7.0 U3o / 8.0 U2 or later."},
+    {"id": "intel-spr", "vendor": "Intel", "family": "Xeon Scalable 4th Gen (x4xx)", "codename": "Sapphire Rapids", "match": "(platinum|gold|silver|bronze)\\s+\\d4\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 7.0 U3k / 8.0 or later."},
+    {"id": "intel-icx", "vendor": "Intel", "family": "Xeon Scalable 3rd Gen (x3xx)", "codename": "Ice Lake / Cooper Lake", "match": "(platinum|gold|silver|bronze)\\s+\\d3\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "verified", "source": "kb318697", "note": "Not listed as deprecated or discontinued for VCF 9.x."},
+    {"id": "intel-clx", "vendor": "Intel", "family": "Xeon Scalable 2nd Gen (x2xx)", "codename": "Cascade Lake", "match": "(platinum|gold|silver|bronze)\\s+\\d2\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "deprecated", "9.1": "deprecated"}, "confidence": "verified", "source": "kb318697", "note": "Deprecated in VCF 9.x: installer warns; planned to be discontinued in the next major release."},
+    {"id": "intel-skx", "vendor": "Intel", "family": "Xeon Scalable 1st Gen (x1xx)", "codename": "Skylake-SP", "match": "(platinum|gold|silver|bronze)\\s+\\d1\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "deprecated", "9.1": "deprecated"}, "confidence": "verified", "source": "kb428874", "note": "Extended into deprecated mode for VCF 9.x (KB 428874): 'VCF Supported, confirm with vendor'. OEM/Intel support is the customer's risk; no support beyond 9.x."},
+    {"id": "intel-e5v4", "vendor": "Intel", "family": "Xeon E5/E7 v4", "codename": "Broadwell-EP/EX", "match": "e[57]-\\d{4}[a-z]*\\s*v4", "status": {"7.0": "supported", "8.0": "deprecated", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "kb318697", "note": "Discontinued in VCF 9.x: the ESX installer halts."},
+    {"id": "intel-e5v3", "vendor": "Intel", "family": "Xeon E5/E7 v3", "codename": "Haswell-EP/EX", "match": "e[57]-\\d{4}[a-z]*\\s*v3", "status": {"7.0": "supported", "8.0": "deprecated", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": "Older than the oldest generation carried into 9.x."},
+    {"id": "intel-e5v2", "vendor": "Intel", "family": "Xeon E5/E7 v2", "codename": "Ivy Bridge-EP/EX", "match": "e[57]-\\d{4}[a-z]*\\s*v2", "status": {"7.0": "supported", "8.0": "deprecated", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": ""},
+    {"id": "intel-e3v6", "vendor": "Intel", "family": "Xeon E3-1200 v6", "codename": "Kaby Lake-S", "match": "e3-\\d{4}[a-z]*\\s*v6", "status": {"7.0": "supported", "8.0": "supported", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-e3v5", "vendor": "Intel", "family": "Xeon E3-1200/1500 v5", "codename": "Skylake-S", "match": "e3-\\d{4}[a-z]*\\s*v5", "status": {"7.0": "supported", "8.0": "supported", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-e3old", "vendor": "Intel", "family": "Xeon E3-1200 v4 and earlier", "codename": "Broadwell / Haswell / Ivy Bridge / Sandy Bridge DT", "match": "e3-\\d{4}", "status": {"7.0": "deprecated", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": ""},
+    {"id": "intel-snb", "vendor": "Intel", "family": "Xeon E5/E7 (first generation)", "codename": "Sandy Bridge-EP / Westmere-EX", "match": "e[57]-\\d{4}", "status": {"7.0": "deprecated", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": ""},
+    {"id": "intel-xeond-icx", "vendor": "Intel", "family": "Xeon D-1700/2700/1800/2800", "codename": "Ice Lake-D", "match": "xeon\\(r\\)\\s+d-(17|18|27|28)\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": ""},
+    {"id": "intel-xeond-skx", "vendor": "Intel", "family": "Xeon D-2100", "codename": "Skylake-D", "match": "xeon\\(r\\)\\s+(cpu\\s+)?d-21\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-xeond-bdx", "vendor": "Intel", "family": "Xeon D-1500", "codename": "Broadwell-DE", "match": "xeon\\(r\\)\\s+(cpu\\s+)?d-15\\d\\d", "status": {"7.0": "supported", "8.0": "deprecated", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-xeonw-skx", "vendor": "Intel", "family": "Xeon W-2100", "codename": "Skylake-W", "match": "xeon\\(r\\)\\s+w-21\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-xeone-cfl", "vendor": "Intel", "family": "Xeon E-2100/E-2200", "codename": "Coffee Lake", "match": "xeon\\(r\\)\\s+e-2[12]\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "deprecated", "9.1": "deprecated"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-xeone-new", "vendor": "Intel", "family": "Xeon E-2300/E-2400", "codename": "Rocket Lake / Raptor Lake", "match": "xeon\\(r\\)\\s+e-2[34]\\d\\d", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": ""},
+    {"id": "intel-atom-c3000", "vendor": "Intel", "family": "Atom C3000", "codename": "Denverton", "match": "atom.*c3\\d{3}", "status": {"7.0": "supported", "8.0": "supported", "9.0": "deprecated", "9.1": "deprecated"}, "confidence": "verified", "source": "kb318697", "note": ""},
+    {"id": "intel-legacy", "vendor": "Intel", "family": "Xeon 5x00/7x00 and earlier", "codename": "Westmere / Nehalem and older", "match": "xeon\\(r\\)\\s+(cpu\\s+)?[xelw]\\s*[357]\\d{3}", "status": {"7.0": "discontinued", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": ""},
+    {"id": "amd-turin", "vendor": "AMD", "family": "EPYC 9005", "codename": "Turin / Zen 5", "match": "epyc\\s+9\\d\\d5", "status": {"7.0": "not_supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 8.0 U3 or later."},
+    {"id": "amd-genoa", "vendor": "AMD", "family": "EPYC 9004/8004", "codename": "Genoa / Bergamo / Siena (Zen 4)", "match": "epyc\\s+[89]\\d\\d4", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 7.0 U3k / 8.0 or later."},
+    {"id": "amd-milan", "vendor": "AMD", "family": "EPYC 7003", "codename": "Milan / Zen 3", "match": "epyc\\s+7[0-9a-z]{2}3", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "verified", "source": "kb318697", "note": "Not listed as deprecated or discontinued for VCF 9.x."},
+    {"id": "amd-rome", "vendor": "AMD", "family": "EPYC 7002/7Fx2", "codename": "Rome / Zen 2", "match": "epyc\\s+7[0-9a-z]{2}2", "status": {"7.0": "supported", "8.0": "supported", "9.0": "deprecated", "9.1": "deprecated"}, "confidence": "verified", "source": "kb318697", "note": "Deprecated in VCF 9.x; planned to be discontinued in the next major release."},
+    {"id": "amd-naples", "vendor": "AMD", "family": "EPYC 7001", "codename": "Naples / Zen", "match": "epyc\\s+7[0-9a-z]{2}1", "status": {"7.0": "supported", "8.0": "deprecated", "9.0": "deprecated", "9.1": "deprecated"}, "confidence": "verified", "source": "kb318697", "note": "Deprecated in VCF 9.x; planned to be discontinued in the next major release."},
+    {"id": "amd-opteron", "vendor": "AMD", "family": "Opteron", "codename": "Piledriver / Bulldozer and older", "match": "opteron", "status": {"7.0": "deprecated", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": ""}
+  ],
+  "drivers": [
+    {"match": "^(bnx2|bnx2x|bnx2i|bnx2fc|e1000|e1000e|igb|ixgbe|tg3|be2net|be2iscsi|enic|fnic|mlx4_en|mlx4_core|forcedeth|nx_nic|qlge|qlcnic|sfc|r8169|megaraid_sas|megaraid2|mptsas|mptspi|mpt2sas|lpfc820|qla2xxx|qla4xxx|hpsa|cciss|aacraid|ahci|ata_piix|bfa|bna)$", "kind": "any", "family": "Legacy vmklinux driver", "status": {"7.0": "discontinued", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "verified", "source": "bcg", "note": "The vmklinux driver stack was removed in ESXi 7.0. The device needs a native driver or must be replaced."},
+    {"match": "^nmlx4_(en|core|rdma)$", "kind": "nic", "family": "Mellanox ConnectX-3 / ConnectX-3 Pro", "status": {"7.0": "deprecated", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": "nmlx4 was removed in ESXi 8.0."},
+    {"match": "^(elxnet|elxiscsi|brcmfcoe)$", "kind": "any", "family": "Emulex OneConnect OCe11xxx/OCe14xxx", "status": {"7.0": "deprecated", "8.0": "discontinued", "9.0": "discontinued", "9.1": "discontinued"}, "confidence": "indicative", "source": "bcg", "note": "Confirm the exact adapter model in the Broadcom Compatibility Guide."},
+    {"match": "^atlantic$", "kind": "nic", "family": "Marvell/Aquantia Atlantic", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "deprecated"}, "confidence": "verified", "source": "vcf91psn", "note": "Deprecated in ESX 9.1."},
+    {"match": "^sfvmk$", "kind": "nic", "family": "AMD Solarflare 8000 / X2 series", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "deprecated"}, "confidence": "verified", "source": "vcf91psn", "note": "Deprecated in ESX 9.1."},
+    {"match": "^qfle3[if]?$", "kind": "any", "family": "Marvell FastLinQ 57800/57810/57811 (E3)", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "deprecated"}, "confidence": "verified", "source": "vcf91psn", "note": "Marvell E3 drivers are deprecated in ESX 9.1."},
+    {"match": "^(qedentv|qedrntv|qedf|qedi|qedil)$", "kind": "any", "family": "Marvell FastLinQ 41000/45000 (E4)", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "deprecated"}, "confidence": "verified", "source": "vcf91psn", "note": "Marvell E4 drivers are deprecated in ESX 9.1."},
+    {"match": "^nenic$", "kind": "nic", "family": "Cisco VIC (1200/1300 series are affected)", "status": {"7.0": "supported", "8.0": "supported", "9.0": "supported", "9.1": "review"}, "confidence": "verified", "source": "vcf91psn", "note": "Cisco VIC 1200 and 1300 series are deprecated in ESX 9.1 (no Enhanced Data Path support). VIC 1400 and later use the same driver and are not affected: check the adapter model."}
+  ],
+  "guest_os": [
+    {"match": "mac ?os|os x|darwin", "family": "Apple macOS / OS X", "status": {"9.0": "terminated", "9.1": "terminated"}, "vendor_eol": null, "confidence": "verified", "source": "vsphere90new"},
+    {"match": "ecomstation|sco (openserver|unixware)|unixware|openserver", "family": "eComStation / SCO", "status": {"9.0": "terminated", "9.1": "terminated"}, "vendor_eol": null, "confidence": "verified", "source": "vsphere90new"},
+    {"match": "coreos", "family": "CoreOS Container Linux", "status": {"9.0": "terminated", "9.1": "terminated"}, "vendor_eol": "2020-05-26", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "oracle linux 4", "family": "Oracle Linux 4", "status": {"9.0": "terminated", "9.1": "terminated"}, "vendor_eol": "2013-02-28", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "windows (2000|xp|vista)|windows server 2003", "family": "Windows 2000 / XP / Vista / Server 2003", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2015-07-14", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "windows server 2008", "family": "Windows Server 2008 / 2008 R2", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2020-01-14", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "windows 7", "family": "Windows 7", "status": {}, "vendor_eol": "2020-01-14", "confidence": "indicative", "source": "bcg"},
+    {"match": "windows 8", "family": "Windows 8 / 8.1", "status": {}, "vendor_eol": "2023-01-10", "confidence": "indicative", "source": "bcg"},
+    {"match": "windows 10", "family": "Windows 10", "status": {}, "vendor_eol": "2025-10-14", "confidence": "indicative", "source": "bcg"},
+    {"match": "windows server 2012", "family": "Windows Server 2012 / 2012 R2", "status": {}, "vendor_eol": "2023-10-10", "confidence": "indicative", "source": "bcg"},
+    {"match": "red hat enterprise linux [45]\\b", "family": "RHEL 4 / 5", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2017-03-31", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "red hat enterprise linux 6", "family": "RHEL 6", "status": {}, "vendor_eol": "2020-11-30", "confidence": "indicative", "source": "bcg"},
+    {"match": "red hat enterprise linux 7", "family": "RHEL 7", "status": {}, "vendor_eol": "2024-06-30", "confidence": "indicative", "source": "bcg"},
+    {"match": "centos (4|5|6|7|8)", "family": "CentOS 4-8", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2024-06-30", "confidence": "indicative", "source": "vsphere90new"},
+    {"match": "oracle linux 5", "family": "Oracle Linux 5", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2017-06-30", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "oracle linux 6", "family": "Oracle Linux 6", "status": {}, "vendor_eol": "2021-03-31", "confidence": "indicative", "source": "bcg"},
+    {"match": "suse linux enterprise (8|9|10|11)\\b", "family": "SLES 11 and earlier", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2019-03-31", "confidence": "indicative", "source": "vsphere90new"},
+    {"match": "suse linux enterprise 12", "family": "SLES 12", "status": {}, "vendor_eol": "2024-10-31", "confidence": "indicative", "source": "bcg"},
+    {"match": "photon os 3|vmware photon os 3", "family": "Photon OS 3.0", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2024-03-01", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "freebsd (9|10|11)\\b", "family": "FreeBSD 9-11", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": "2021-09-30", "confidence": "verified", "source": "vsphere90new"},
+    {"match": "solaris (10|11)", "family": "Oracle Solaris 10 / 11", "status": {"9.0": "deprecated", "9.1": "deprecated"}, "vendor_eol": null, "confidence": "verified", "source": "vsphere90new"},
+    {"match": "debian gnu/linux ([4-9]|10)\\b", "family": "Debian 10 and earlier", "status": {}, "vendor_eol": "2024-06-30", "confidence": "indicative", "source": "bcg"},
+    {"match": "ubuntu linux", "family": "Ubuntu (release not identified by vSphere)", "status": {}, "vendor_eol": null, "confidence": "indicative", "source": "bcg"}
+  ],
+  "lifecycle": [
+    {"product": "esxi", "major": "5.5", "ga": "2013-09-19", "eogs": "2018-09-19"},
+    {"product": "esxi", "major": "6.0", "ga": "2015-03-12", "eogs": "2020-03-12"},
+    {"product": "esxi", "major": "6.5", "ga": "2016-11-15", "eogs": "2022-10-15"},
+    {"product": "esxi", "major": "6.7", "ga": "2018-04-17", "eogs": "2022-10-15"},
+    {"product": "esxi", "major": "7.0", "ga": "2020-04-02", "eogs": "2025-10-02"},
+    {"product": "esxi", "major": "8.0", "ga": "2022-10-11", "eogs": "2027-10-11"},
+    {"product": "esxi", "major": "9.0", "ga": "2025-06-17", "eogs": null},
+    {"product": "esxi", "major": "9.1", "ga": "2026-05-12", "eogs": null}
+  ],
+  "esx_builds": [
+    [25714478, "9.1.1.0", "2026-09-03"], [25557999, "9.1.0.0200", "2026-07-13"], [25433460, "9.1.0.0100", "2026-06-05"], [25370933, "9.1.0.0", "2026-05-12"],
+    [25595025, "9.0.2.0100", "2026-07-26"], [25148076, "9.0.2.0", "2026-01-20"], [24957456, "9.0.1.0", "2025-09-29"], [24813472, "9.0.0.0100", "2025-07-15"], [24755229, "9.0.0.0", "2025-06-17"],
+    [25595708, "8.0 U3k", "2026-07-29"], [25429389, "8.0 U3j", "2026-05-27"], [25205845, "8.0 U3i", "2026-02-24"], [25067014, "8.0 U3h", "2025-12-15"], [24859861, "8.0 U3g", "2025-07-29"], [24784735, "8.0 U3f", "2025-07-15"], [24674464, "8.0 U3e", "2025-04-10"], [24585383, "8.0 U3d", "2025-03-04"], [24414501, "8.0 U3c", "2024-12-12"], [24280767, "8.0 U3b", "2024-09-17"], [24022510, "8.0 U3", "2024-06-25"],
+    [25626445, "8.0 U2f", "2026-08-03"], [24789317, "8.0 U2e", "2025-07-15"], [24585300, "8.0 U2d", "2025-03-04"], [23825572, "8.0 U2c", "2024-05-21"], [23305546, "8.0 U2b", "2024-02-29"], [22380479, "8.0 U2", "2023-09-21"],
+    [23299997, "8.0 U1d", "2024-03-05"], [22088125, "8.0 U1c", "2023-07-27"], [21813344, "8.0 U1a", "2023-06-01"], [21495797, "8.0 U1", "2023-04-18"],
+    [25191479, "8.0g", "2026-02-13"], [24814147, "8.0f", "2025-07-15"], [24569005, "8.0e", "2025-03-11"], [24118393, "8.0d", "2024-10-07"], [21493926, "8.0c", "2023-03-30"], [21203435, "8.0b", "2023-02-14"], [20842819, "8.0a", "2022-12-08"], [20513097, "8.0 GA", "2022-10-11"],
+    [24784741, "7.0 U3w", "2025-07-15"], [24723872, "7.0 U3v", "2025-05-20"], [24585291, "7.0 U3s", "2025-03-04"], [24411414, "7.0 U3r", "2024-12-12"], [23794027, "7.0 U3q", "2024-05-21"], [23307199, "7.0 U3p", "2024-04-11"], [22348816, "7.0 U3o", "2023-09-28"], [21930508, "7.0 U3n", "2023-07-07"], [21686933, "7.0 U3m", "2023-05-03"], [21424296, "7.0 U3l", "2023-03-30"], [21313628, "7.0 U3k", "2023-02-21"], [21053776, "7.0 U3j", "2023-01-31"], [20842708, "7.0 U3i", "2022-12-08"], [20328353, "7.0 U3g", "2022-09-01"], [20036589, "7.0 U3f", "2022-07-12"], [19898904, "7.0 U3e", "2022-06-14"], [19482537, "7.0 U3d", "2022-03-29"],
+    [8169922, "6.7 GA", "2018-04-17"], [4564106, "6.5 GA", "2016-11-15"]
+  ],
+  "vcenter_builds": [
+    [25712839, "9.1.1.0", "9.1.1.0", "2026-09-03"],
+    [25629530, "9.1.0.0300", "9.1.0.0300", "2026-07-29"],
+    [25573614, "9.1.0.0200", "9.1.0.0200", "2026-07-13"],
+    [25417926, "9.1.0.0100", "9.1.0.0100", "2026-06-05"],
+    [25370922, "9.1.0.0", "9.1.0.0", "2026-05-12"],
+    [25629525, "9.0.2.0100", "9.0.2.0100", "2026-07-29"],
+    [25148086, "9.0.2.0", "9.0.2.0", "2026-01-20"],
+    [24957454, "9.0.1.0", "9.0.1.0", "2025-09-29"],
+    [24755230, "9.0.0.0", "9.0.0.0", "2025-06-17"],
+    [25600417, "8.0 U3k", "8.0.3.01000", "2026-07-29"],
+    [25413364, "8.0 U3j", "8.0.3.00900", "2026-05-27"],
+    [25197330, "8.0 U3i", "8.0.3.00800", "2026-02-24"],
+    [25092719, "8.0 U3h", "8.0.3.00700", "2025-12-15"],
+    [24853646, "8.0 U3g", "8.0.3.00600", "2025-07-29"],
+    [24674346, "8.0 U3e", "8.0.3.00500", "2025-04-11"],
+    [24322831, "8.0 U3d", "8.0.3.00400", "2024-10-21"],
+    [24305161, "8.0 U3c", "8.0.3.00300", "2024-10-09"],
+    [24262322, "8.0 U3b", "8.0.3.00200", "2024-09-17"],
+    [24091160, "8.0 U3a", "8.0.3.00100", "2024-07-18"],
+    [24022515, "8.0 U3", "8.0.3.00000", "2024-06-25"],
+    [24321653, "8.0 U2e", "8.0.2.00500", "2024-10-21"]
+  ],
+  "upgrade_paths": {
+    "7.0": {"min_direct": "6.5.0", "confidence": "indicative"},
+    "8.0": {"min_direct": "6.7.0", "confidence": "indicative"},
+    "9.0": {"min_direct": "8.0.0", "confidence": "indicative"},
+    "9.1": {"min_direct": "8.0.3", "confidence": "verified", "source": "kb450972"}
+  },
+  "virtual_hardware": {"7.0": 19, "8.0": 21, "9.0": 22, "9.1": 22},
+  "vmware_components": [
+    {"id": "vcls", "label": "vSphere Cluster Services (vCLS)", "group": "Platform services", "replaceable": false, "annotation": "vsphere cluster service", "name": "^vcls[-( ]", "os": "", "name_only": true},
+    {"id": "supervisor", "label": "Supervisor control plane", "group": "Platform services", "replaceable": false, "annotation": "supervisor control plane", "name": "^supervisorcontrolplanevm", "os": "", "name_only": true},
+    {"id": "vcf_installer", "label": "VCF Installer", "group": "Core management", "replaceable": true, "annotation": "vcf installer", "name": "vcf-?installer|(^|[^a-z0-9])vcfi[0-9]", "os": "photon", "name_only": true},
+    {"id": "cloud_builder", "label": "Cloud Builder", "group": "Core management", "replaceable": true, "annotation": "cloud ?builder", "name": "cloud-?builder", "os": "photon", "name_only": true},
+    {"id": "sddc_manager", "label": "SDDC Manager", "group": "Core management", "replaceable": true, "annotation": "sddc manager", "name": "sddc", "os": "photon", "name_only": true},
+    {"id": "vcfms", "label": "VCF Management Services node", "group": "Core management", "replaceable": true, "annotation": "vcf management services|management services runtime|vmsp", "name": "vcfms|vmsp|vcf-ms[0-9-]", "os": "photon", "name_only": true},
+    {"id": "license_server", "label": "VCF License Server", "group": "Core management", "replaceable": true, "annotation": "license server", "name": "lic(ense)?-?(srv|server)|vcf-?lic", "os": "photon", "name_only": true},
+    {"id": "nsx_edge", "label": "NSX Edge", "group": "Core management", "replaceable": true, "annotation": "nsx(-t)? edge|edge (node|appliance)", "name": "nsx-?t?-?edge|(^|[^a-z0-9])(nsx-?)?edge-?(node|vm)?-?[0-9]*([^a-z]|$)|(^|[^a-z0-9])(en|esg)-?[0-9]{1,2}([^a-z]|$)", "os": "ubuntu|linux", "name_only": false},
+    {"id": "nsx_manager", "label": "NSX Manager", "group": "Core management", "replaceable": true, "annotation": "nsx(-t)? ?(unified appliance|manager|global manager)|nsx-unified", "name": "nsx-?t?-?(mgr|manager|mgmt|gm|lm|m[0-9]|m([^a-z]|$))|nsxt?-?[0-9]{1,2}[a-c]?([^a-z]|$)", "os": "ubuntu|linux", "name_only": true},
+    {"id": "vcenter", "label": "vCenter Server", "group": "Core management", "replaceable": true, "annotation": "vcenter server appliance|vmware vcenter|vcsa", "name": "vcsa|vcenter|(^|[^a-z0-9])vc-?[0-9]{1,2}([^a-z]|$)", "os": "photon|linux|suse", "name_only": true},
+    {"id": "vcd", "label": "VMware Cloud Director cell", "group": "Automation and cloud", "replaceable": true, "annotation": "cloud director|vcloud director", "name": "(^|[^a-z0-9])vcd|vcloud|cloud-?director", "os": "photon|centos|red hat|linux", "name_only": true},
+    {"id": "ops_logs", "label": "VCF Operations for logs / Log Insight", "group": "Operations", "replaceable": true, "annotation": "log insight|operations for logs|vrli", "name": "vrli|log-?insight|aria-?logs|ops-?logs|vcf-?logs|(^|[^a-z0-9])li-?[0-9]{1,2}([^a-z]|$)", "os": "photon|linux", "name_only": true},
+    {"id": "ops_networks", "label": "VCF Operations for networks / Network Insight", "group": "Operations", "replaceable": true, "annotation": "network insight|operations for networks|vrni", "name": "vrni|aria-?net|ops-?net|(^|[^a-z0-9])(ni|arn)-?(platform|proxy|collector)?-?[0-9]{1,2}([^a-z]|$)", "os": "ubuntu|linux", "name_only": true},
+    {"id": "cloud_proxy", "label": "VCF Operations collector / cloud proxy", "group": "Operations", "replaceable": true, "annotation": "cloud proxy|remote collector|operations collector|collector appliance", "name": "cloud-?proxy|vrops-?(rc|cp)|collector|(^|[^a-z0-9])(cp|rc)-?[0-9]{1,2}([^a-z]|$)", "os": "photon|suse|linux", "name_only": false},
+    {"id": "lifecycle", "label": "Fleet management / Aria Suite Lifecycle", "group": "Operations", "replaceable": true, "annotation": "suite lifecycle|lifecycle manager|vrslcm|fleet management", "name": "vrslcm|vrlcm|(^|[^a-z0-9])lcm-?[0-9]{0,2}([^a-z]|$)|fleet-?m", "os": "photon", "name_only": true},
+    {"id": "vcf_operations", "label": "VCF Operations / Aria Operations", "group": "Operations", "replaceable": true, "annotation": "vrealize operations|aria operations|vcf operations|vcenter operations", "name": "vrops|aria-?ops|vcf-?ops|vcops|(^|[^a-z0-9])ops-?[0-9]{1,2}([^a-z]|$)", "os": "photon|suse|linux", "name_only": true},
+    {"id": "orchestrator", "label": "Orchestrator", "group": "Automation and cloud", "replaceable": true, "annotation": "orchestrator", "name": "(^|[^a-z0-9])vro-?[0-9]{0,2}([^a-z]|$)|orchestrator", "os": "photon|suse|linux", "name_only": true},
+    {"id": "automation", "label": "VCF Automation / Aria Automation", "group": "Automation and cloud", "replaceable": true, "annotation": "vrealize automation|aria automation|vcf automation|vcloud automation", "name": "(^|[^a-z0-9])vra-?[0-9]{0,2}([^a-z]|$)|aria-?auto|(^|[^a-z0-9])vcfa|vcf-?auto", "os": "photon|linux|centos", "name_only": true},
+    {"id": "identity", "label": "Identity Broker / Workspace ONE Access", "group": "Automation and cloud", "replaceable": true, "annotation": "workspace one access|identity manager|vidm|identity broker", "name": "vidm|(^|[^a-z0-9])wsa-?[0-9]{0,2}([^a-z]|$)|ws1a|vidb|identity-?broker", "os": "photon|suse|linux", "name_only": true},
+    {"id": "avi_controller", "label": "Avi Load Balancer controller", "group": "Platform services", "replaceable": true, "annotation": "avi (vantage )?controller|avi load balancer controller|advanced load balancer controller", "name": "avi-?(ctrl|controller|cntr|c[0-9])|alb-?(ctrl|controller)", "os": "ubuntu|linux", "name_only": true},
+    {"id": "avi_se", "label": "Avi service engine", "group": "Platform services", "replaceable": false, "annotation": "service engine", "name": "avi-?se|(^|[^a-z0-9])se-?[0-9]{1,2}([^a-z]|$)", "os": "ubuntu|linux", "name_only": false},
+    {"id": "hcx", "label": "HCX appliance", "group": "Availability and migration", "replaceable": false, "annotation": "hcx", "name": "hcx", "os": "", "name_only": true},
+    {"id": "srm", "label": "Site Recovery Manager / Live Site Recovery", "group": "Availability and migration", "replaceable": false, "annotation": "site recovery manager|live site recovery", "name": "(^|[^a-z0-9])srm-?[0-9]{0,2}([^a-z]|$)|site-?recovery", "os": "", "name_only": true},
+    {"id": "vsphere_replication", "label": "vSphere Replication", "group": "Availability and migration", "replaceable": false, "annotation": "vsphere replication", "name": "vsphere-?rep|vrms|(^|[^a-z0-9])vr-?[0-9]{1,2}([^a-z]|$)", "os": "photon|suse|linux", "name_only": false},
+    {"id": "vsan_witness", "label": "vSAN witness appliance", "group": "Availability and migration", "replaceable": false, "annotation": "vsan witness", "name": "witness", "os": "", "name_only": true},
+    {"id": "dsm", "label": "Data Services Manager", "group": "Platform services", "replaceable": false, "annotation": "data services manager", "name": "(^|[^a-z0-9])dsm-?[0-9]{0,2}([^a-z]|$)|data-?services-?m", "os": "photon", "name_only": true}
+  ],
+  "vcf": {
+    "releases": [
+      {"id": "9.1.0", "label": "VCF 9.1.0", "ga": "2026-05-12"},
+      {"id": "9.1.1", "label": "VCF 9.1.1", "ga": "2026-09-03"}
+    ],
+    "default_release": "9.1.1",
+    "min_source_esx": "8.0.3",
+    "min_nsx": "4.2.1",
+    "min_aria_operations": "8.18",
+    "min_aria_operations_networks": "6.14",
+    "min_boot_device_gb": 32,
+    "min_nic_speed_mbps": 10000,
+    "recommended_nic_speed_mbps": 25000,
+    "min_cluster_hosts_vsan": 3,
+    "min_cluster_hosts_external": 2,
+    "recommended_mgmt_hosts": 4,
+    "min_cores_per_cpu_license": 16,
+    "vsan_tib_per_core": 1.0,
+    "mgmt_sizing": {
+      "release": "9.1",
+      "source": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/design/vmware-cloud-foundation-concepts/vcf-fleet-sizing-models-9-x.html",
+      "confidence": "verified",
+      "checked": "2026-10-08",
+      "note": "Requirement totals are Broadcom's published figures for each fleet sizing model (VCF 9.1 design guide). Per-node sizes are indicative and do not always add up to the published totals; the 'Management Domain Sizing' tab of the VCF Planning and Preparation Workbook is authoritative for a specific design.",
+      "models": [
+        {"id": "simple", "label": "Simple", "ha": false, "spread": 1, "description": "One node per component. For proof of concept, test and small non-critical estates: availability relies on vSphere HA.", "largest_vm": {"name": "VCF Automation node (Small)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 76, "ram_gb": 251, "disk_gb": 7448}, "additional": {"vcpu": 34, "ram_gb": 111, "disk_gb": 4562}, "components": [
+          {"name": "VCF Management Services", "first": "1× Small: 1 control plane, 2 workers", "additional": "1 control plane, 2 workers", "vms_first": 3, "vms_additional": 3, "node": "Control plane 4 vCPU / 10 GB · worker 12 vCPU / 24 GB"},
+          {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
+          {"name": "vCenter", "first": "1× Small", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 21 GB"},
+          {"name": "NSX Manager", "first": "1× Medium", "additional": "1× Medium", "vms_first": 1, "vms_additional": 1, "node": "6 vCPU / 24 GB"},
+          {"name": "VCF Operations", "first": "1× Small", "additional": null, "vms_first": 1, "vms_additional": 0, "node": "4 vCPU / 16 GB"},
+          {"name": "License Server", "first": "1× Default", "additional": null, "vms_first": 1, "vms_additional": 0, "node": null},
+          {"name": "Cloud Proxy (collector)", "first": "1× Small", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": null},
+          {"name": "VCF Automation", "first": "1× Small", "additional": null, "vms_first": 1, "vms_additional": 0, "node": "24 vCPU / 96 GB"}
+        ]},
+        {"id": "ha_small", "label": "High availability · Small", "ha": true, "spread": 3, "description": "Three-node NSX Manager and management services control plane; for production estates of modest size.", "largest_vm": {"name": "VCF Automation node (Medium)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 106, "ram_gb": 335, "disk_gb": 8422}, "additional": {"vcpu": 62, "ram_gb": 187, "disk_gb": 5462}, "components": [
+          {"name": "VCF Management Services", "first": "1× Medium: 3 control plane, 3 workers", "additional": "3 control plane, 2 workers", "vms_first": 6, "vms_additional": 5, "node": "Control plane 4 vCPU / 10 GB · worker 24 vCPU / 48 GB"},
+          {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
+          {"name": "vCenter", "first": "1× Medium", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": "8 vCPU / 30 GB"},
+          {"name": "NSX Manager", "first": "3× Medium", "additional": "3× Medium", "vms_first": 3, "vms_additional": 3, "node": "6 vCPU / 24 GB"},
+          {"name": "VCF Operations", "first": "2× Small", "additional": null, "vms_first": 2, "vms_additional": 0, "node": "4 vCPU / 16 GB"},
+          {"name": "License Server", "first": "1× Default", "additional": null, "vms_first": 1, "vms_additional": 0, "node": null},
+          {"name": "Cloud Proxy (collector)", "first": "1× Small", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": null},
+          {"name": "VCF Automation", "first": "1× Medium", "additional": null, "vms_first": 1, "vms_additional": 0, "node": "24 vCPU / 96 GB"}
+        ]},
+        {"id": "ha_medium", "label": "High availability · Medium", "ha": true, "spread": 3, "description": "Three-node clusters for NSX Manager, VCF Operations, VCF Automation and the management services control plane.", "largest_vm": {"name": "VCF Automation node (Medium)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 184, "ram_gb": 656, "disk_gb": 11445}, "additional": {"vcpu": 74, "ram_gb": 244, "disk_gb": 5813}, "components": [
+          {"name": "VCF Management Services", "first": "1× Medium: 3 control plane, 3 workers", "additional": "3 control plane, 2 workers", "vms_first": 6, "vms_additional": 5, "node": "Control plane 4 vCPU / 10 GB · worker 24 vCPU / 48 GB"},
+          {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
+          {"name": "vCenter", "first": "1× Medium", "additional": "1× Medium", "vms_first": 1, "vms_additional": 1, "node": "8 vCPU / 30 GB"},
+          {"name": "NSX Manager", "first": "3× Medium", "additional": "3× Medium", "vms_first": 3, "vms_additional": 3, "node": "6 vCPU / 24 GB"},
+          {"name": "VCF Operations", "first": "3× Medium", "additional": null, "vms_first": 3, "vms_additional": 0, "node": "8 vCPU / 32 GB"},
+          {"name": "License Server", "first": "1× Default", "additional": null, "vms_first": 1, "vms_additional": 0, "node": null},
+          {"name": "Cloud Proxy (collector)", "first": "1× Standard", "additional": "1× Standard", "vms_first": 1, "vms_additional": 1, "node": null},
+          {"name": "VCF Automation", "first": "3× Medium", "additional": null, "vms_first": 3, "vms_additional": 0, "node": "24 vCPU / 96 GB"}
+        ]},
+        {"id": "ha_large", "label": "High availability · Large", "ha": true, "spread": 3, "description": "Large three-node clusters and four management services workers; for large fleets.", "largest_vm": {"name": "VCF Automation node (Large)", "vcpu": 32, "ram_gb": 128}, "first": {"vcpu": 298, "ram_gb": 949, "disk_gb": 15357}, "additional": {"vcpu": 120, "ram_gb": 353, "disk_gb": 8321}, "components": [
+          {"name": "VCF Management Services", "first": "1× Large: 3 control plane, 4 workers", "additional": "3 control plane, 2 workers", "vms_first": 7, "vms_additional": 5, "node": "Control plane 8 vCPU / 12 GB · worker 24 vCPU / 48 GB"},
+          {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
+          {"name": "vCenter", "first": "1× Large", "additional": "1× Large", "vms_first": 1, "vms_additional": 1, "node": "16 vCPU / 39 GB"},
+          {"name": "NSX Manager", "first": "3× Large", "additional": "3× Large", "vms_first": 3, "vms_additional": 3, "node": "12 vCPU / 48 GB"},
+          {"name": "VCF Operations", "first": "3× Large", "additional": null, "vms_first": 3, "vms_additional": 0, "node": "16 vCPU / 48 GB"},
+          {"name": "License Server", "first": "1× Default", "additional": null, "vms_first": 1, "vms_additional": 0, "node": null},
+          {"name": "Cloud Proxy (collector)", "first": "1× Standard", "additional": "1× Standard", "vms_first": 1, "vms_additional": 1, "node": null},
+          {"name": "VCF Automation", "first": "3× Large", "additional": null, "vms_first": 3, "vms_additional": 0, "node": "32 vCPU / 128 GB"}
+        ]}
+      ],
+      "node_sources": {"VCF Management Services": "https://williamlam.com/2026/06/vcf-9-1-enabling-high-availability-for-a-small-vcf-management-services-vcfms-deployment.html", "VCF Automation": "https://cloudblogger.co.in/2026/04/10/vcf-automation-9-sizing-matrix/", "VCF Operations": "https://knowledge.broadcom.com/external/article/397782/vcf-operations-90-sizing-guidelines.html", "vCenter": "https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-vcenter-upgrade/GUID-752FCA83-1A9B-499E-9C65-D5625351C0B5.html", "NSX Manager": "https://docs.vmware.com/en/VMware-NSX/4.1/installation/GUID-AECA2EE0-90FC-48C4-8EDB-66517ACFE415.html", "SDDC Manager": "https://williamlam.com/2025/06/minimal-resources-for-deploying-vcf-9-0-in-a-lab.html"},
+      "optional": [
+        {"id": "nsx_edge", "label": "NSX Edge cluster", "spread": 2, "default_size": "large", "description": "Two edge nodes for north-south routing and services, kept on separate hosts.", "sizes": {"medium": {"vcpu": 4, "ram_gb": 8, "disk_gb": 200, "nodes": 2}, "large": {"vcpu": 8, "ram_gb": 32, "disk_gb": 200, "nodes": 2}, "xlarge": {"vcpu": 16, "ram_gb": 64, "disk_gb": 200, "nodes": 2}}, "confidence": "indicative", "source": "https://docs.vmware.com/en/VMware-NSX/4.1/installation/GUID-AECA2EE0-90FC-48C4-8EDB-66517ACFE415.html"},
+        {"id": "log_management", "label": "Log management (VCF Operations for logs)", "spread": 1, "description": "Runs on VCF Management Services workers: one Small replica in the simple model, three Medium replicas in high availability; 500 GB per replica.", "by_model": {"simple": {"vcpu": 12, "ram_gb": 24, "disk_gb": 500, "nodes": 1}, "ha": {"vcpu": 72, "ram_gb": 144, "disk_gb": 1500, "nodes": 3}}, "confidence": "indicative", "source": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/design/design-library/vcf-operations-design/vcf-operations-for-logs-deployment-models.html"},
+        {"id": "realtime_metrics", "label": "Real-time metrics", "spread": 1, "description": "Day-N management service (16 vCPU / 20 GB); the platform adds worker nodes to host it.", "by_model": {"simple": {"vcpu": 24, "ram_gb": 48, "disk_gb": 200, "nodes": 2}, "ha": {"vcpu": 24, "ram_gb": 48, "disk_gb": 100, "nodes": 1}}, "confidence": "indicative", "source": "https://www.why-did-it.fail/blog/2026-05-lets-talk-about-vcf-mgmt-svc/"},
+        {"id": "ops_networks", "label": "VCF Operations for networks", "spread": {"simple": 1, "ha": 3}, "description": "Platform and collector appliances: one Medium platform node in the simple model, three Large platform nodes in high availability.", "by_model": {"simple": {"vcpu": 12, "ram_gb": 44, "disk_gb": 1250, "nodes": 2}, "ha": {"vcpu": 44, "ram_gb": 160, "disk_gb": 3300, "nodes": 4}}, "confidence": "indicative", "source": null},
+        {"id": "avi", "label": "Avi Load Balancer controllers", "spread": {"simple": 1, "ha": 3}, "description": "One Small controller in the simple model, a three-node Medium controller cluster in high availability (service engines are not included).", "by_model": {"simple": {"vcpu": 6, "ram_gb": 24, "disk_gb": 128, "nodes": 1}, "ha": {"vcpu": 30, "ram_gb": 96, "disk_gb": 768, "nodes": 3}}, "confidence": "indicative", "source": null}
+      ],
+      "supervisor": {
+        "label": "Supervisor control plane",
+        "description": "vSphere Supervisor control plane VMs: one in the simple model, three (one per host) in high availability.",
+        "default_size": "small",
+        "nodes": {
+          "simple": 1,
+          "ha": 3
+        },
+        "spread": {
+          "simple": 1,
+          "ha": 3
+        },
+        "sizes": {
+          "tiny": {
+            "vcpu": 2,
+            "ram_gb": 8,
+            "disk_gb": 32
+          },
+          "small": {
+            "vcpu": 4,
+            "ram_gb": 16,
+            "disk_gb": 32
+          },
+          "medium": {
+            "vcpu": 8,
+            "ram_gb": 24,
+            "disk_gb": 32
+          },
+          "large": {
+            "vcpu": 16,
+            "ram_gb": 32,
+            "disk_gb": 32
+          }
+        },
+        "confidence": "verified",
+        "source": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/vsphere-supervisor-installation-and-configuration/configuring-and-managing-a-supervisor-cluster/change-the-control-plane-size-on-a-supervisor-cluster.html",
+        "note": "On top of Broadcom's fleet sizing model totals. The control plane size can be increased later, never reduced."
+      },
+      "appliances": {
+        "vcenter": {"label": "vCenter", "confidence": "verified", "source": "https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-vcenter-upgrade/GUID-752FCA83-1A9B-499E-9C65-D5625351C0B5.html", "sizes": {"tiny": {"vcpu": 2, "ram_gb": 14, "disk_gb": 579}, "small": {"vcpu": 4, "ram_gb": 21, "disk_gb": 694}, "medium": {"vcpu": 8, "ram_gb": 30, "disk_gb": 908}, "large": {"vcpu": 16, "ram_gb": 39, "disk_gb": 1358}, "xlarge": {"vcpu": 24, "ram_gb": 58, "disk_gb": 2283}}},
+        "nsx_manager": {"label": "NSX Manager", "confidence": "verified", "source": "https://docs.vmware.com/en/VMware-NSX/4.1/installation/GUID-AECA2EE0-90FC-48C4-8EDB-66517ACFE415.html", "sizes": {"medium": {"vcpu": 6, "ram_gb": 24, "disk_gb": 300}, "large": {"vcpu": 12, "ram_gb": 48, "disk_gb": 300}}}
+      },
+      "workload_domain": {"description": "Each VI workload domain places its vCenter (and, unless shared, an NSX Manager cluster: one node in the simple model, three otherwise) in the management domain.", "vcenter_size": "medium", "nsx_size": "large"}
+    },
+    "converge_import": {
+      "checked": "2026-10-09",
+      "sources": {
+        "converge": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/deployment/converging-your-existing-vsphere-infrastructure-to-a-vcf-or-vvf-platform-/supported-and-not-supported-configurations.html",
+        "import": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/building-your-private-cloud-infrastructure/working-with-workload-domains/import-an-existing-vcenter-to-create-a-workload-domain.html",
+        "back_in_time": "https://knowledge.broadcom.com/external/article/450972/vsphere-and-vmware-cloud-foundation-vcf.html",
+        "vcenter_builds": "https://knowledge.broadcom.com/external/article/326316/build-numbers-and-versions-of-vmware-vce.html"
+      },
+      "min_vcenter": {
+        "converge": "8.0 U3",
+        "import": "8.0 U3a"
+      },
+      "min_vcenter_build": {
+        "converge": 24022515,
+        "import": 24091160
+      },
+      "min_esx": {
+        "converge": "8.0.3",
+        "import": "8.0.3"
+      },
+      "min_nsx": "4.2.1",
+      "min_vds": "8.0.0",
+      "mgmt_min_hosts": {
+        "simple_vsan": 3,
+        "simple_external": 2,
+        "ha": 4
+      },
+      "note": "Convergence turns an existing vCenter and all its clusters into the management domain of a new VCF instance (VCF Installer). Import adds an existing vCenter and all its clusters to an existing VCF fleet as a workload domain (VCF Operations). Requirements from the 9.1 TechDocs 'Supported and Not Supported Configurations' and 'Import an Existing vCenter' pages and KB 450972.",
+      "releases": {
+        "9.1.0": {
+          "converge_unsupported": [
+            "8.0 U3j",
+            "8.0 U3k"
+          ],
+          "import_unsupported": [],
+          "converge_unconfirmed": []
+        },
+        "9.1.1": {
+          "converge_unsupported": [],
+          "import_unsupported": [],
+          "converge_unconfirmed": [
+            "8.0 U3j",
+            "8.0 U3k"
+          ]
+        }
+      },
+      "manual": [
+        {
+          "id": "conv-elm",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "blocker",
+          "area": "vCenter",
+          "title": "No vCenter is in Enhanced Linked Mode with another vCenter",
+          "why": "vCenter instances with ELM cannot be converged or imported. Without NSX registrations, ELM can be broken after upgrading vCenter to 9.x.",
+          "verify": "vSphere Client > Administration > Single Sign-On > Linked Domains, or the vCenter list at login."
+        },
+        {
+          "id": "conv-vlcm",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "blocker",
+          "area": "Lifecycle",
+          "title": "Every cluster is managed with a vSphere Lifecycle Manager image",
+          "why": "Clusters on baselines are not supported. Convert them to a single image (with the OEM add-on and firmware) first.",
+          "verify": "vCenter > cluster > Updates: clusters showing 'Baselines' need 'Manage with a single image'."
+        },
+        {
+          "id": "conv-vcha",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "blocker",
+          "area": "vCenter",
+          "title": "vCenter HA is not configured and no VCHA adapter is left on the vCenter VM",
+          "why": "Clusters using VCHA are not supported; a residual VCHA network adapter makes the bootstrap fail (KB 442355).",
+          "verify": "vCenter > Configure > vCenter HA; vCenter VM hardware: only one network adapter."
+        },
+        {
+          "id": "conv-sddc",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "blocker",
+          "area": "vCenter",
+          "title": "The vCenter is not already connected to an SDDC Manager",
+          "why": "A vCenter already managed by SDDC Manager (VCF 5.x) follows the VCF upgrade path instead.",
+          "verify": "SDDC Manager inventory, or the vCenter's extension list (com.vmware.vcf)."
+        },
+        {
+          "id": "conv-nsx",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "blocker",
+          "area": "NSX",
+          "title": "Existing NSX is 4.2.1 or later, managed by one NSX Manager cluster, with lower-case FQDNs",
+          "why": "NSX before 4.2.1 must be upgraded first; several NSX Managers on one vCenter, or NSX shared with another VCF instance, are not supported. Upper-case NSX FQDNs make the import fail (KB 442909).",
+          "verify": "NSX Manager > System > Appliances and Compute Managers; the certificate's SAN lists every node FQDN and the cluster VIP."
+        },
+        {
+          "id": "conv-dns",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "blocker",
+          "area": "Network",
+          "title": "Forward and reverse DNS for vCenter, every host and every new component",
+          "why": "Each FQDN must resolve to a unique address in both directions; FQDNs should be lower case.",
+          "verify": "nslookup each FQDN and IP from the VCF Installer / SDDC Manager network."
+        },
+        {
+          "id": "conv-ssh-ports",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "remediate",
+          "area": "vCenter",
+          "title": "SSH is enabled on vCenter and the default ports (22, 443) are reachable",
+          "why": "The workflows use SSH and HTTPS to the vCenter appliance; custom client ports are not supported. Firewalls show up as validation time-outs (KB 419927).",
+          "verify": "VAMI > Access > SSH Login; port test from the VCF Installer / SDDC Manager."
+        },
+        {
+          "id": "conv-vsan",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "remediate",
+          "area": "Storage",
+          "title": "vSAN OSA: deduplication and compression both on, both off, or compression only; vSAN health is clean",
+          "why": "Other space-efficiency combinations are not supported; resyncs, HCL or controller issues block the lifecycle hand-over.",
+          "verify": "vCenter > cluster > vSAN > Services and Skyline Health."
+        },
+        {
+          "id": "conv-binaries",
+          "paths": [
+            "converge",
+            "import"
+          ],
+          "impact": "remediate",
+          "area": "Lifecycle",
+          "title": "Latest VCF Installer and bundles downloaded, including the NSX install bundle matching vCenter",
+          "why": "A missing NSX install image fails validation (KB 448062); the deployed NSX may otherwise be a back-in-time release without an upgrade path.",
+          "verify": "VCF Installer / SDDC Manager depot: bundles present for the target release."
+        },
+        {
+          "id": "conv-clusters-root",
+          "paths": [
+            "import"
+          ],
+          "impact": "remediate",
+          "area": "vCenter",
+          "title": "Clusters sit at the datacenter root (not inside host folders) and SSO domains are consistent",
+          "why": "Clusters nested in folders may not be discovered (KB 445464); an SSO domain mismatch fails the trusted-root retrieval (KB 441490).",
+          "verify": "vCenter Hosts and Clusters view; SSO domain names of the management and imported vCenter."
+        }
+      ]
+    },
+    "checklist": [
+      {"id": "vlcm-images", "area": "Lifecycle", "title": "All clusters are managed with vSphere Lifecycle Manager images", "why": "vLCM baselines and baseline groups are removed in 9.x. Any cluster still on baselines must transition to a single image before the upgrade.", "verify": "vCenter > cluster > Updates. Clusters showing 'Baselines' must be converted with 'Manage with a single image'.", "impact": "blocker"},
+      {"id": "boot-device", "area": "Hosts", "title": "ESX boot device is persistent and at least 32 GB (no USB/SD-only boot)", "why": "ESX 9 increased the boot bank to 1 GB and needs 32 GB of system storage. USB/SD boot devices and hosts without a persistent OSDATA partition are deprecated.", "verify": "esxcli storage core device list / vmkfstools -P /vmfs/volumes/OSDATA-*, or the hardware inventory.", "impact": "blocker"},
+      {"id": "uefi-boot", "area": "Hosts", "title": "Hosts boot in UEFI mode (Secure Boot and TPM 2.0 recommended)", "why": "Legacy BIOS boot is deprecated and upgrades on legacy BIOS can fail. TPM 2.0 with Secure Boot is the supported hardening baseline.", "verify": "vsish -e get /hardware/firmwareType, or the BMC inventory.", "impact": "remediate"},
+      {"id": "vcenter-version", "area": "vCenter", "title": "vCenter is at 8.0 U3 (not a back-in-time build) and not in Enhanced Linked Mode", "why": "8.0 U3 is the minimum source for upgrade, converge and import. Enhanced Linked Mode is deprecated and must be removed before converging.", "verify": "vCenter VAMI > Summary; cmsso-util / vdcrepadmin -f showpartners.", "impact": "blocker"},
+      {"id": "nsx-version", "area": "Networking", "title": "NSX is absent, or at 4.2.1 or later with no N-VDS host switches", "why": "NSX 4.2.1+ is converged at its current version. Older NSX needs an intermediate hop to 4.2.x. If NSX is absent it is deployed during converge/import (three managers for vSphere 8.x sources).", "verify": "NSX Manager > System > Appliances; host transport nodes must use VDS.", "impact": "blocker"},
+      {"id": "aria-versions", "area": "Management", "title": "Aria Operations is 8.18+, Operations for Networks 6.14+, Suite Lifecycle 8.18 patch 2+", "why": "These are the version floors for the VCF Operations 9.1 upgrade path. Aria Operations for Logs has no in-place upgrade and is redeployed.", "verify": "Aria Suite Lifecycle > Environments.", "impact": "remediate"},
+      {"id": "dns-ntp", "area": "Infrastructure", "title": "Forward and reverse DNS and NTP are consistent for every host and appliance", "why": "The VCF installer validates forward/reverse resolution and time sync for all components; mismatches fail validation.", "verify": "nslookup both directions for each FQDN; esxcli system ntp get.", "impact": "blocker"},
+      {"id": "static-ip", "area": "Infrastructure", "title": "Management VMkernel adapters use static IP addresses", "why": "DHCP-assigned management addresses are not supported for VCF-managed hosts.", "verify": "VEAT flags DHCP-enabled VMkernel adapters automatically where RVTools reports them.", "impact": "blocker"},
+      {"id": "removed-features", "area": "Features", "title": "No dependency on features removed in 9.x", "why": "Removed: vLCM baselines, Integrated Windows Authentication, smart card / RSA SecurID auth, NPIV, RoCE v1, Intel Optane PMem, vSphere Trust Authority, VLANCE and VMXNET2 adapters, SIOC/SDRS I/O latency balancing, unencrypted syslog on port 514.", "verify": "Review identity sources, storage policies, VM hardware and syslog targets.", "impact": "blocker"},
+      {"id": "deprecated-features", "area": "Features", "title": "Plan for features deprecated in 9.1", "why": "Deprecated: vVols, vSAN OSA hybrid, Host Profiles, Auto Deploy stateless, Enhanced Linked Mode, ESX Agent Manager, host cache, IPFIX on VDS uplink port groups, SHA-1 algorithms.", "verify": "Confirm none are part of the target design, or record the migration plan.", "impact": "review"},
+      {"id": "licensing", "area": "Commercial", "title": "VCF subscription covers the licensed core count and vSAN capacity", "why": "VCF is licensed per core with a 16-core minimum per CPU and includes 1 TiB of vSAN per licensed core.", "verify": "Compare the Licensing page in VEAT with the subscription entitlement.", "impact": "remediate"},
+      {"id": "backup", "area": "Operations", "title": "File-based backups of vCenter, NSX and SDDC Manager are current and restorable", "why": "Converge and upgrade workflows are not reversible for the management domain.", "verify": "Check the most recent backup jobs and test a restore.", "impact": "remediate"}
+    ]
+  }
+}

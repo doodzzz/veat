@@ -1,0 +1,10 @@
+.venv/
+frontend/node_modules/
+.veat-dev/
+/dist/
+/wheels/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+/runtime/

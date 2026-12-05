@@ -1,0 +1,224 @@
+# VEAT — Virtual Estate Analysis Tool
+
+VEAT turns RVTools (or VEAT Collector) exports into a full assessment of a vSphere estate: inventory, capacity and
+failure tolerance, hardware and software compatibility against a chosen vSphere release, estate health,
+and readiness for VMware Cloud Foundation 9.1 — with a web UI, per-project isolation, and an installer
+for Photon OS 5 that works with or without internet access.
+
+![Overview](docs/screenshots/overview.png)
+
+| Networking | VCD tenants | Cluster roles |
+|---|---|---|
+| ![Networking](docs/screenshots/networking.png) | ![VCD tenants](docs/screenshots/vcd-tenants.png) | ![Cluster roles](docs/screenshots/cluster-roles.png) |
+
+| VCF 9.1 import & convergence | Executive presentation (reporting bundle) | Core calculation (all projects) |
+|---|---|---|
+| ![Import and convergence](docs/screenshots/converge.png) | ![Presentation](docs/screenshots/presentation.png) | ![Core calculation](docs/screenshots/core-calculation.png) |
+
+## What it does
+
+| Area | What you get |
+|---|---|
+| **Projects** | Each assessment is an isolated project: its own imports, settings, findings and checklist answers, stored in one DuckDB file. |
+| **Core calculation** | Across all projects (Projects › Core calculation): physical cores and licensed cores (16-core minimum per CPU) per customer and per project, split by ESX major version (6.7, 7.0, 8.0, 9.0 …). Filter by customer or project. A customer's total counts each host once, from its most recent export, when the same vCenter is in several of its projects. Every host behind the totals is listed, with CSV export. |
+| **Import** | RVTools `.xlsx` (all tabs) or a `.zip` of its CSV exports, and VEAT Collector workbooks or a `.zip` of its `VEAT-Collector_tab<sheet>.csv` files. One export per vCenter; several vCenters per project. Column matching is by normalised header, so RVTools 3.x and 4.x layouts both load. *Data sources* shows which tool and version wrote each export, and when. Re-importing a vCenter replaces its data. |
+| **Topology** | vCenter › datacenter › cluster › host map. Colour hosts by VCF 9.1 verdict, CPU support, CPU or memory usage, or ESXi release. Each cluster has a relationship diagram: switches ↔ hosts ↔ datastores. |
+| **Inventory** | 19 searchable, filterable, sortable grids (VMs, hosts, clusters, datastores, disks, snapshots, NICs, HBAs, port groups, VMkernel adapters, paths …) with a column chooser, per-object findings and CSV export. |
+| **Capacity** | vCPU:pCore and vRAM:RAM ratios, utilisation, demand after losing N hosts, headroom in vCPU/vRAM/average VMs, storage by type and datastore, right-sizing and reclaim candidates, VCF core licensing estimate. Filter every tab by vCenter, datacenter, cluster, free text or "exceptions only". |
+| **Compatibility** | CPU generations, I/O device drivers, ESXi upgrade paths, guest OS and virtual hardware against vSphere 7.0, 8.0, 9.0 and 9.1 in one matrix. Pick the target release; the whole project is re-analysed. |
+| **VCF 9.1 readiness** | Per-cluster and per-host verdicts (blocked / remediate / review / ready) from 42 automated checks, the upgrade path per cluster, a back-in-time build check for the chosen 9.1.x release, and a manual checklist for what RVTools cannot see. |
+| **VCF 9.1 import & convergence** | For every vCenter, both VCF 9.1 paths side by side: **converge** into the management domain of a new VCF instance (VCF Installer) or **import** as a workload domain of an existing fleet (VCF Operations). Automated checks against the 9.1 supported-configuration rules (vCenter and ESX releases, including which 8.0 U3 patches each 9.1.x accepts and the back-in-time rule, distributed switches, VMkernel adapters on the VDS with static addresses, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain host count and capacity with the Supervisor), the recommended path, per-cluster status, and a manual checklist for ELM, vLCM images, vCenter HA, SDDC Manager, NSX, DNS, SSH and ports. |
+| **Health** | 94 rules in total across hardware, lifecycle, compute, availability, capacity, storage, network, security, VM configuration and guest OS. Every rule states why it matters and what to do. See [docs/RULES.md](docs/RULES.md). |
+| **Networking** | VLANs in use per datacenter, every distributed and standard port group (VLAN, trunk, no-VLAN overlay segments, uplinks, security exceptions), the IP ranges in use (VM subnets inferred at a chosen prefix, exact VMkernel subnets, first/last address, scope, VLANs) and VMkernel networks per cluster (traffic, subnet, gateway, MTU against the switch). Overlaps and conflicts: duplicate IPs, a subnet on several VLANs, an address in another VLAN's range, link-local addresses, a standard port group with different VLANs per host, VMkernel MTU / gateway / subnet mismatches, ranges reused on isolated tenant networks. |
+| **VCD tenants** | Optional per project. VMware Cloud Director tenants from the names VCD leaves in vCenter (Org VDC and `System vDC` resource pools, organisation and vApp folders, VM names): per tenant and Org VDC the VMs, vApps, vCPU, vRAM, storage, inferred allocation model, networks with VLANs and subnets, clusters, VCF 9.1 readiness, health findings and an indicative mapping to VCF Automation. Tenants by organisation folder, by Org VDC or by a regular expression on the Org VDC name. |
+| **Cluster roles** | Tag each cluster as management, workload compute and/or workload edge (several roles allowed). Suggestions from the VMware appliances found on each cluster and its name; bulk tagging; roles survive re-analysis and re-imports and show in topology, capacity (filter) and cluster pages. |
+| **Sizing** | Can a cluster **tagged for management** host the **VCF 9.1 management components**? Pick the deployment model (Simple, or High availability Small / Medium / Large, from Broadcom's fleet sizing models), first or additional instance, add-ons (NSX Edges, log management, real-time metrics, VCF Operations for networks, Avi), the vSphere Supervisor control plane (one VM in the simple model, three in high availability; Tiny to Large) and workload domains. Every management cluster is checked alongside today's VMs and as a dedicated management cluster: CPU and memory after host failures, shared storage, host count for clustered nodes, largest VM, VCF 9.1 readiness. |
+| **VMware components** | Recognises vCenter, NSX Manager and Edges, SDDC Manager, VMware Cloud Director cells, VCF/Aria Operations, logs, networks, Automation, HCX, SRM, vCLS and more among the VMs (from the annotation, name and guest OS, with a confidence level). Detected management VMs can be marked as replaced in the sizing. |
+| **Web UI** | The look of VMware Cloud Foundation Operations (Clarity design system): dark header, light vertical navigation, Clarity City typeface and icons, light and dark themes that follow the browser or are chosen in the user menu. Everything is served by the appliance (no CDN), so it works offline. Third-party notices: `/LICENSES.txt`. |
+| **CSV export** | Every table has a CSV button: the rows shown (after filters, search and sort), raw values, Excel-friendly. Inventory grids export every matching row. |
+| **Reports** | **Reporting bundle** (one ZIP): an executive presentation (.pptx: current state, findings, import and convergence, sizing, next steps and a roadmap, with an appendix of detail tables; neutral design with the customer name and a *Prepared by* line), the Excel workbook, about 35 CSV files, one per area (health findings, VCF 9.1 readiness, import and convergence, compatibility, capacity, right-sizing, licensing, cluster roles, sizing, networking, VCD, inventory) and a README index. Excel workbook (summary, cluster verdicts, checks, checklist, compatibility matrices, cluster roles, capacity, licensing, VCF 9.1 management fit per model, detected VMware components, VLANs, port groups, IP ranges, VMkernel networks, network conflicts, VCD tenants / Org VDCs / VMs when switched on, hosts, all findings, rule catalogue) and a printable executive summary. |
+
+## Installation (VMware Photon OS)
+
+### 1. Prepare the appliance
+
+* Photon OS **5.0** (recommended) or 4.0, x86_64. The Python version installed on the appliance does not
+  matter: VEAT brings its own (see below).
+* 2 vCPU / 4 GB RAM handles estates of a few thousand VMs; use 4 vCPU / 8 GB for 20,000+ VMs.
+* Disk: about 2 MB per 1,000 VMs per project, plus a few hundred MB while a large export is being imported.
+
+### 2. Install
+
+Copy the VEAT folder (or `veat-1.4.0.tar.gz`) to the appliance and run:
+
+```bash
+sha256sum -c veat-1.4.0.SHA256SUMS                # optional: verify the download
+tar xzf veat-1.4.0.tar.gz && cd veat-1.4.0
+sudo ./install.sh                                 # prompts for the admin password
+# options: --port 443 --http-port 80 --admin-password '...' --hostname veat.example.com
+#          --mode online|offline --offline --no-firewall --upgrade -y
+```
+
+The installer:
+
+1. installs OS packages with `tdnf` (openssl, tar, iptables, curl, …) – skipped with `--offline`;
+2. creates the `veat` group and system account, `/opt/veat`, `/etc/veat`, `/var/lib/veat`;
+3. installs **Python 3.14.8**, bundled in `runtime/`, into `/opt/veat/python` and builds the virtualenv
+   `/opt/veat/venv` from it, with the dependencies from the bundled wheelhouse (`wheels/`, one wheel per
+   package) – online or offline, no internet needed. The system `python3` is not used;
+4. writes `/etc/veat/veat.conf` and a self-signed TLS certificate (`/etc/veat/tls/veat.crt`, `veat.key`);
+5. installs the `veat.service` systemd unit (non-root, `CAP_NET_BIND_SERVICE`, hardened) and checks, as the
+   `veat` account, that it can read the application and write its data;
+6. sets the administrator password, opens tcp/443 (+80 redirect) in Photon's iptables (persisted in
+   `/etc/systemd/scripts/ip4save`), starts the service and checks its health.
+
+Browse to `https://<appliance-ip>` and sign in with the administrator password. Without a terminal (`-y`, or
+no `--admin-password`) a password is generated, printed at the end and saved to
+`/var/lib/veat/initial-admin-password`; change it under **System**.
+
+Upgrade: extract the new bundle and run `sudo ./install.sh --upgrade` (configuration, projects and the password
+are kept). Remove: `sudo ./uninstall.sh` (keeps data) or `sudo ./uninstall.sh --purge`.
+
+To use a CA-issued certificate, replace `/etc/veat/tls/veat.crt` and `veat.key` (readable by the `veat` group)
+and `systemctl restart veat`.
+
+### Administration
+
+```bash
+sudo veat-admin set-password                     # reset the administrator password
+sudo veat-admin info                             # effective configuration
+sudo veat-admin check                            # can the service account read the app / write its data?
+sudo veat-admin refdata [pack.json]              # show or install the reference pack
+journalctl -u veat -f                            # service log
+```
+
+Command-line import (the web UI is the normal way; one process owns each project database, so stop the
+service first):
+
+```bash
+sudo systemctl stop veat && sudo veat-admin import "Project name" export1.xlsx export2.xlsx && sudo systemctl start veat
+```
+
+Configuration lives in `/etc/veat/veat.conf` (`[server]` port, TLS and redirect port; `[paths]`; `[security]`
+session lifetime; `[limits]` upload size and DuckDB threads/memory; `[reference]` mode). Restart the service
+after editing it.
+
+### Online and offline mode
+
+| | Offline (default) | Online |
+|---|---|---|
+| Install | Python runtime from `runtime/`, packages from `wheels/`; OS packages must already be present (`--offline`) | Same Python runtime and wheels; `tdnf` for OS packages |
+| Runtime | Never opens an outbound connection | May download a reference data pack from the URL you configure |
+| Reference data updates | **System › Import pack** (a JSON file carried in) | **System › Refresh from URL**, or import a file |
+
+The application mode is set at install time (`--mode`, stored in `[reference] mode` of `veat.conf`) and can be
+changed under **System**. VEAT ships no vendor feed: the online URL is a location you control. See
+[docs/REFERENCE-DATA.md](docs/REFERENCE-DATA.md).
+
+### Python runtime
+
+VEAT runs on its own CPython **3.14.8** (a standalone build from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone): x86_64, needs only glibc 2.17+)
+installed in `/opt/veat/python`. 3.14 is the newest Python release that every dependency publishes binary
+wheels for (3.15.0 is due on 9 October 2026, and DuckDB, python-calamine and httptools have no 3.15 wheels yet);
+it receives bug fixes until October 2027 and security fixes until October 2030. Pinning one interpreter means one wheel per package and an appliance
+whose own `python3` changes (Photon OS 5 GA ships 3.11, current updates 3.14) is not affected.
+
+The version, download URL and SHA-256 are pinned in `packaging/python-runtime.txt`. The installer verifies the
+checksum of the bundled archive; a tree without `runtime/` (a source checkout) downloads the pinned archive when
+online. An upgrade that brings a new runtime replaces `/opt/veat/python` and rebuilds the virtualenv.
+
+## Using it
+
+1. **Projects › New project.**
+2. **Data sources:** drop one RVTools or VEAT Collector export per vCenter. Import and analysis run in one transaction (seconds).
+3. **Overview** for the headline numbers, then **Topology** to see the estate.
+4. **Settings:** set the target vSphere release, the VCF 9.1.x release and your thresholds. Saving re-analyses.
+5. **VCF 9.1 readiness:** work through *Clusters*, then *Automated checks*, then record the *Manual checklist*.
+6. **VCF 9.1 import & convergence:** see which vCenter to converge and which to import, fix the failing checks, record the manual prerequisites.
+7. **Cluster roles** and **Sizing:** tag the management cluster, then choose the VCF 9.1 deployment model, Supervisor size and add-ons.
+8. **Report:** set *Prepared by*, then export the reporting bundle (presentation, workbook, CSV files).
+9. **Projects › Core calculation** (across projects): physical and licensed cores per customer and project, by ESX version.
+
+## How results should be read
+
+- **Utilisation is one sample.** RVTools records CPU and memory usage at the moment it ran. Allocation ratios,
+  failure-tolerance maths and sizing use allocations and are stable; usage-based findings (hot hosts,
+  right-sizing) are candidates to confirm against history in VCF Operations.
+- **Compatibility has a confidence flag.** Every reference entry is `verified` (checked against the cited
+  Broadcom source when the pack was built) or `indicative` (best knowledge). Confirm indicative entries, and
+  exact server models, firmware and adapter part numbers, in the
+  [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/) — RVTools does not carry that detail.
+- **Some prerequisites are invisible to RVTools:** vLCM images vs baselines, boot device, UEFI/TPM, NSX and
+  Aria versions, Enhanced Linked Mode. They are in the manual checklist, not in the automated verdict.
+- **Cluster verdicts count infrastructure blockers.** A VM-level blocker (for example a VLANCE adapter)
+  stops that VM, not the cluster, so it is counted as remediation at cluster level.
+
+## Performance
+
+Measured on a 2-vCPU build container (Python 3.11, DuckDB 1.5) with generated exports:
+
+| Export | Import | Analysis (94 rules) | Typical view | Networking | VCD tenants | Import & convergence | Reporting bundle | 100-row grid page |
+|---|---|---|---|---|---|---|---|---|
+| 1,500 VMs / 48 hosts / 3 MB | 1.2 s | 0.7 s | 20–50 ms | 0.1 s | 25 ms | 50 ms | 2 s (0.6 MB) | 30 ms |
+| 20,000 VMs / 612 hosts / 40 MB (230,000 rows) | 8.0 s | 1.5 s | 35–70 ms | 0.2 s | 50 ms | 70 ms | 6.5 s (4 MB) | 40 ms |
+
+Why it is fast: sheets are parsed by a Rust reader and bulk-loaded into a columnar engine; typing,
+enrichment, every rule and every aggregate run as vectorised SQL inside DuckDB; grids page on the server;
+the UI is 75 kB gzipped with per-page code splitting. Large workbooks are parsed by up to four worker
+processes, so import time falls further on a 4-vCPU appliance.
+
+## Architecture
+
+```
+browser ── HTTPS ──> uvicorn / FastAPI (one process, thread pool)
+                       ├─ /api/auth, /api/projects, /api/system        SQLite: projects, sessions, settings
+                       ├─ /api/projects/{id}/…  read models, grids     DuckDB: one file per project
+                       └─ static UI (React, prebuilt)                  reference pack: versioned JSON
+```
+
+`backend/veat/rvtools` imports, `analysis/derive.py` builds the enriched tables, `analysis/rules.py`
+holds the rule catalogue (one SQL query per rule), `analysis/queries.py` the read models, and
+`analysis/grid.py` the generic grid. Details and extension points: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Security
+
+- Single administrator; scrypt password hash; opaque server-side sessions in an HttpOnly, Secure,
+  SameSite=Strict cookie; login throttling; cross-origin writes refused; strict Content-Security-Policy.
+- HTTPS only. The service runs as an unprivileged account under systemd sandboxing and can write only to its data directory.
+- All SQL identifiers coming from the browser are validated against the entity definitions and all values are bound parameters.
+- RVTools exports contain host names, IP addresses and annotations. Treat `/var/lib/veat` as confidential and back it up accordingly.
+
+## Development
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate && pip install -r backend/requirements.txt pytest httpx ruff   # 3.10+
+cd frontend && npm install && npm run build && cd ..                     # UI into frontend/dist
+cd backend && VEAT_DEV=1 python -m veat                                   # http://127.0.0.1:8443
+cd frontend && npm run dev                                                # http://127.0.0.1:5173 (proxy to 8443)
+cd backend && python -m pytest -q && ruff check .
+scripts/build-release.sh                                                  # UI build + runtime + wheels + tarball
+```
+
+`VEAT_DEV=1` (or no `/etc/veat/veat.conf`) runs on 127.0.0.1:8443 over HTTP with data in `.veat-dev/`; the first
+visitor sets the password. `scripts/build-release.sh` writes `veat-<version>.tar.gz` and
+`veat-<version>.SHA256SUMS` next to the source folder (`OUT_DIR=` to change that).
+
+A demo export with planted defects for every rule: `python scripts/gen_rvtools.py demo.xlsx --vms 1500`
+(`examples/demo-rvtools-1500vms.xlsx` is one). It also carries four fictional VCD tenants on RUH-PROD-02 and a
+few planted network conflicts (duplicate addresses, a stray address, an MTU mismatch, a VLAN that differs
+between hosts).
+
+### Layout
+
+```
+backend/     Python package (veat), tests, requirements.txt
+frontend/    React + TypeScript UI (Vite); prebuilt into frontend/dist
+packaging/   veat.service (systemd), veat.conf.template, python-runtime.txt (pinned Python)
+scripts/     build-release.sh, gen_rvtools.py (synthetic RVTools generator), gen_rules_doc.py
+docs/        ARCHITECTURE.md, REFERENCE-DATA.md, RULES.md, screenshots
+examples/    demo RVTools export
+runtime/     CPython 3.14.8 standalone build (release bundle only)
+wheels/      Python dependencies for that Python version (release bundle only)
+install.sh   uninstall.sh   VERSION   CHANGELOG.md
+```

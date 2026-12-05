@@ -1,0 +1,9 @@
+# Python runtime that VEAT runs on. install.sh installs it into /opt/veat/python - the system python3 is not used.
+# Standalone CPython build (python-build-standalone): x86_64, needs glibc 2.17+ only (Photon OS 4: 2.32, 5: 2.36).
+# scripts/build-release.sh puts the archive into runtime/ and builds wheels/ for this Python version only.
+# To move to another Python release, change all five values (sha256 from the release's SHA256SUMS file).
+version=3.14.8
+build=20261003
+file=cpython-3.14.8+20261003-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+url=https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.14.8%2B20261003-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+sha256=d9ec7a6935ade8b671a57ebaf111083d7314eab8dae5071d167054dadd2b97d6

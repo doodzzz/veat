@@ -1,0 +1,117 @@
+import { useQuery } from "@tanstack/react-query";
+import { NavLink, useParams, useSearchParams } from "react-router-dom";
+import { api, qs } from "../api";
+import type { ColumnDef, Row } from "../api";
+import { DataGrid, RowFields, renderCell } from "../components/DataGrid";
+import { NeedsData } from "../components/Layout";
+import { ErrorBox, Loading, PageHead } from "../components/ui";
+import { useEntities, usePid } from "../hooks";
+
+const FACETS: Record<string, string[]> = {
+  vms: ["powerstate", "os_family", "cluster", "hw_version", "tools_status", "guest_status_vcf", "vmw_component"],
+  hosts: ["cluster", "cpu_status", "cpu_status_vcf", "esx_label", "model"],
+  clusters: ["datacenter", "ha_enabled", "drs_enabled"],
+  datastores: ["type", "is_local", "accessible"],
+  snapshots: ["cluster", "powerstate"],
+  disks: ["thin", "raw", "disk_mode", "cluster"],
+  partitions: ["cluster"],
+  multipath: ["policy", "host"],
+  vnics: ["adapter", "connected", "switch", "cluster"],
+  pnics: ["driver", "speed_mbps", "cluster"],
+  hbas: ["driver", "hba_type", "cluster"],
+  dvports: ["switch"],
+  vswitches: ["cluster"],
+  vports: ["switch", "cluster"],
+  vmks: ["dhcp", "port_group", "cluster"],
+  health: ["message_type"],
+};
+
+// Inventory types that findings are raised against: [name column, finding object type].
+const FINDING_KEY: Record<string, [string, string]> = {
+  vms: ["vm", "vm"], hosts: ["host", "host"], clusters: ["cluster", "cluster"], datastores: ["name", "datastore"],
+};
+
+/** Row detail: every field, plus the findings raised against the object. */
+function ObjectDetail({ pid, entity, row, columns }: { pid: string; entity: string; row: Row; columns: ColumnDef[] }) {
+  const [nameCol, objectType] = FINDING_KEY[entity] ?? [];
+  const name = nameCol ? row[nameCol] : null;
+  const findings = useQuery({
+    queryKey: ["grid", pid, "object-findings", entity, name],
+    enabled: Boolean(name),
+    queryFn: () => api.get<{ rows: Row[] }>(`/projects/${pid}/grid/findings${qs({
+      limit: 50, sort: "severity_rank",
+      filters: [{ col: "object", op: "eq", val: name }, { col: "object_type", op: "eq", val: objectType }],
+    })}`),
+  });
+  return (
+    <div className="stack">
+      {name && (
+        <div>
+          <h3 style={{ marginBottom: 8 }}>Findings</h3>
+          {findings.isLoading ? <Loading /> : !findings.data?.rows.length ? <div className="muted">No findings for this object.</div> : (
+            <table className="t">
+              <tbody>
+                {findings.data.rows.map((f, i) => (
+                  <tr key={i}>
+                    <td style={{ paddingLeft: 0, verticalAlign: "top" }}>{renderCell(f.severity, "sev")}</td>
+                    <td style={{ paddingRight: 0 }}><b style={{ fontWeight: 600 }}>{f.title}</b><div className="sub">{f.detail}</div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+      <div>
+        <h3 style={{ marginBottom: 4 }}>Properties</h3>
+        <RowFields row={row} columns={columns} />
+      </div>
+    </div>
+  );
+}
+
+function InventoryBody() {
+  const pid = usePid();
+  const { entity = "vms" } = useParams();
+  const [params] = useSearchParams();
+  const { data, error, isLoading } = useEntities();
+  if (isLoading) return <Loading />;
+  if (error || !data) return <div className="page"><ErrorBox error={error} /></div>;
+  const current = data.find((e) => e.key === entity) ?? data[0];
+  const groups = [...new Set(data.map((e) => e.group))];
+  const preset: Record<string, unknown[]> = {};
+  for (const key of ["cluster", "host", "powerstate"]) {
+    const v = params.get(key);
+    if (v && current.columns.some((c) => c.key === key)) preset[key] = [v];
+  }
+  const facets = [...new Set([...(FACETS[current.key] ?? []), ...Object.keys(preset)])];
+  return (
+    <div className="page">
+      <PageHead title="Inventory" sub="Every object from the imported RVTools tabs, enriched with the derived analysis columns. Use Columns to show more fields." />
+      <div style={{ display: "grid", gridTemplateColumns: "190px minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
+        <nav aria-label="Inventory types" className="card" style={{ padding: "8px 6px", position: "sticky", top: 0 }}>
+          {groups.map((g) => (
+            <div key={g}>
+              <h3 style={{ padding: "8px 10px 4px" }}>{g}</h3>
+              {data.filter((e) => e.group === g).map((e) => (
+                <NavLink key={e.key} to={`/p/${pid}/inventory/${e.key}`}
+                  style={({ isActive }) => ({
+                    display: "block", padding: "5px 10px", borderRadius: 6, color: "var(--ink)",
+                    background: isActive ? "var(--accent-wash)" : undefined, fontWeight: isActive ? 600 : 400,
+                  })}>{e.label}</NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <DataGrid key={current.key} pid={pid} entity={current.key} columns={current.columns} facets={facets} preset={preset}
+          initialSort={{ col: current.sort, dir: "asc" }}
+          title={(r) => String(r[current.columns[0].key])}
+          detail={(r) => <ObjectDetail pid={pid} entity={current.key} row={r} columns={current.columns} />} />
+      </div>
+    </div>
+  );
+}
+
+export default function Inventory() {
+  return <NeedsData><InventoryBody /></NeedsData>;
+}
