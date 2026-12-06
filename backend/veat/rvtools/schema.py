@@ -59,6 +59,8 @@ class Tab:
     table: str
     columns: tuple[Column, ...]
     required: bool = False
+    # Written only by VEAT Collector (Supervisors and VPCs): an RVTools export never has it, so its absence is normal.
+    collector_only: bool = False
 
     @property
     def ddl(self) -> str:
@@ -66,12 +68,23 @@ class Tab:
         return f'CREATE TABLE IF NOT EXISTS "{self.table}" (source_id INTEGER, {cols})'
 
 
-def _tab(sheet: str, table: str, spec: str, required: bool = False) -> Tab:
+def _tab(sheet: str, table: str, spec: str, required: bool = False, collector_only: bool = False) -> Tab:
     cols = []
     for line in filter(str.strip, spec.splitlines()):
         name, typ, headers = (p.strip() for p in line.split(";", 2))
         cols.append(Column(name, typ, tuple(norm(h) for h in headers.split("|"))))
-    return Tab(sheet, table, tuple(cols), required)
+    return Tab(sheet, table, tuple(cols), required, collector_only)
+
+
+def _wcp(sheet: str, table: str, spec: str) -> Tab:
+    """A VEAT Collector Supervisor/VPC sheet (vSphere Automation API, read through vCenter)."""
+    return _tab(sheet, table, spec + _SDK, collector_only=True)
+
+
+_SDK = """
+vcenter; s; VI SDK Server
+vcenter_uuid; s; VI SDK UUID
+"""
 
 
 # Location and identity columns shared by every per-VM tab.
@@ -526,7 +539,204 @@ xlsx_version; s; xlsx version
 server; s; Server
 execution_time; s; ExecutionTime|Execution Time|xlsx creation datetime
 """),
+    # ---- VEAT Collector 1.3+: vSphere Supervisors and the NSX VPCs vCenter shows. Lists are ", "-separated.
+    _wcp("vSupervisor", "sv", """
+supervisor; s; Supervisor
+supervisor_id; s; Supervisor ID
+config_status; s; Config status
+k8s_status; s; Kubernetes status
+k8s_version; s; Kubernetes version
+available_versions; s; Available versions
+last_upgraded; s; Last upgraded
+clusters; s; Clusters
+datacenter; s; Datacenter
+zones; s; Zones
+size; s; Size
+network_provider; s; Network provider
+api_endpoint; s; API endpoint
+api_mgmt_endpoint; s; API server management endpoint
+api_cluster_endpoint; s; API server cluster endpoint
+api_dns_names; s; API server DNS names
+api_servers; s; API servers
+cp_network; s; Control plane network
+cp_ip_mode; s; Control plane IP mode
+cp_start_ip; s; Control plane starting IP
+cp_ip_count; i; Control plane IP count
+cp_subnet_mask; s; Control plane subnet mask
+cp_gateway; s; Control plane gateway
+cp_floating_ip; s; Control plane floating IP
+cp_dns; s; Control plane DNS servers
+cp_dns_search; s; Control plane DNS search domains
+cp_ntp; s; Control plane NTP servers
+wl_dns; s; Workload DNS servers
+wl_ntp; s; Workload NTP servers
+primary_wl_network; s; Primary workload network
+wl_networks; s; Workload networks
+service_cidr; s; Service CIDR
+pod_cidrs; s; Pod CIDRs
+ingress_cidrs; s; Ingress CIDRs
+egress_cidrs; s; Egress CIDRs
+ns_subnet_prefix; i; Namespace subnet prefix
+routed_mode; b; Routed mode
+dvs; s; Distributed switch
+nsx_edge_cluster; s; NSX edge cluster
+nsx_t0; s; NSX tier-0 gateway
+nsx_project; s; NSX project
+vpc_profile; s; VPC connectivity profile
+default_private_cidrs; s; Default private CIDRs
+load_balancers; s; Load balancers
+cp_storage_policy; s; Control plane storage policy
+ephemeral_storage_policy; s; Ephemeral storage policy
+image_storage_policy; s; Image storage policy
+image_registry; s; Default image registry
+content_libraries; s; Content libraries
+vsphere_pods; b; vSphere Pods
+services_enabled; b; Supervisor Services enabled
+cpu_used_mhz; f; CPU used MHz
+cpu_capacity_mhz; f; CPU capacity MHz
+mem_used_mib; f; Memory used MiB
+mem_capacity_mib; f; Memory capacity MiB
+storage_used_mib; f; Storage used MiB
+storage_capacity_mib; f; Storage capacity MiB
+namespaces; i; Namespaces
+services; s; Supervisor Services
+messages; s; Messages
+"""),
+    _wcp("vSupervisorNet", "sv_net", """
+supervisor; s; Supervisor
+network; s; Network
+is_primary; b; Primary
+network_provider; s; Network provider
+port_group; s; Port group
+ip_mode; s; IP mode
+address_ranges; s; Address ranges
+subnet_mask; s; Subnet mask
+gateway; s; Gateway
+ns_cidrs; s; Namespace network CIDRs
+ingress_cidrs; s; Ingress CIDRs
+egress_cidrs; s; Egress CIDRs
+nsx_t0; s; NSX tier-0 gateway
+subnet_prefix; i; Subnet prefix length
+routed_mode; b; Routed mode
+namespaces; s; Namespaces
+"""),
+    _wcp("vSupervisorService", "sv_service", """
+service; s; Service
+service_id; s; Service ID
+state; s; State
+description; s; Description
+versions; s; Versions
+supervisor; s; Supervisor
+installed_version; s; Installed version
+desired_version; s; Desired version
+config_status; s; Config status
+"""),
+    _wcp("vNamespace", "sv_namespace", """
+namespace; s; Namespace
+supervisor; s; Supervisor
+clusters; s; Clusters
+config_status; s; Config status
+description; s; Description
+self_service; b; Self-service
+creator; s; Creator
+cpu_used_mhz; f; CPU used MHz
+mem_used_mib; f; Memory used MiB
+storage_used_mib; f; Storage used MiB
+cpu_limit_mhz; f; CPU limit MHz
+mem_limit_mib; f; Memory limit MiB
+storage_limit_mib; f; Storage limit MiB
+storage_policies; s; Storage policies
+vm_classes; s; VM classes
+content_libraries; s; Content libraries
+zones; s; Zones
+network_provider; s; Network provider
+networks; s; Networks
+vpc; s; VPC
+vpc_private_cidrs; s; VPC private CIDRs
+default_subnet_size; i; Default subnet size
+access; s; Access
+messages; s; Messages
+"""),
+    _wcp("vVMClass", "sv_vmclass", """
+vm_class; s; VM class
+vcpus; i; vCPUs
+memory_mib; f; Memory MiB
+cpu_reservation_pct; f; CPU reservation %
+mem_reservation_pct; f; Memory reservation %
+vgpu_profiles; s; vGPU profiles
+dpio_devices; s; DirectPath I/O devices
+namespaces; s; Namespaces
+vms; i; VMs
+config_status; s; Config status
+description; s; Description
+"""),
+    _wcp("vZone", "sv_zone", """
+zone; s; Zone
+description; s; Description
+clusters; s; Clusters
+supervisors; s; Supervisors
+namespaces; s; Namespaces
+"""),
+    _wcp("vNSXProject", "nsx_project", """
+project; s; Project
+project_id; s; Project ID
+is_default; b; Default
+description; s; Description
+nsx_path; s; NSX path
+external_id; s; External ID
+gateways; s; Gateways
+edge_clusters; s; Edge clusters
+external_ip_blocks; s; External IP blocks
+vpc_profiles; s; VPC connectivity profiles
+vpcs; s; VPCs
+"""),
+    _wcp("vVPC", "nsx_vpc", """
+vpc; s; VPC
+vpc_id; s; VPC ID
+project; s; Project
+nsx_path; s; NSX path
+external_id; s; External ID
+vpc_profile; s; VPC connectivity profile
+private_cidrs; s; Private CIDRs
+subnets; s; Subnets
+namespaces; s; Namespaces
+"""),
+    _wcp("vVPCSubnet", "nsx_vpc_subnet", """
+subnet; s; Subnet
+subnet_id; s; Subnet ID
+external_id; s; External ID
+vpc; s; VPC
+vpc_id; s; VPC ID
+project; s; Project
+"""),
+    _wcp("vVPCProfile", "nsx_vpc_profile", """
+profile; s; Profile
+profile_id; s; Profile ID
+project; s; Project
+is_default; b; Default
+description; s; Description
+nsx_path; s; NSX path
+transit_gateway; s; Transit gateway
+network_stack; s; Network stack
+external_ip_blocks; s; External IP blocks
+private_tgw_ip_blocks; s; Private TGW IP blocks
+"""),
+    _wcp("vIPBlock", "nsx_ip_block", """
+ip_block; s; IP block
+project; s; Project
+kind; s; Kind
+nsx_path; s; NSX path
+cidrs; s; CIDRs
+ranges; s; Ranges
+used_ips; i; Used IPs
+available_ips; i; Available IPs
+available_ranges; s; Available ranges
+vpc_profiles; s; VPC connectivity profiles
+"""),
 )
+
+# The Supervisor/VPC tables, for code that treats them as a group.
+WCP_TABLES = tuple(t.table for t in TABS if t.collector_only)
 
 BY_TABLE: dict[str, Tab] = {t.table: t for t in TABS}
 

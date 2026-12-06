@@ -1,10 +1,10 @@
 # VEAT rule catalogue
 
-94 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.10.3). Thresholds in titles and descriptions follow the project settings.
+105 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.1). Thresholds in titles and descriptions follow the project settings.
 
 A rule can belong to more than one track; it is listed under the first that applies.
 
-## VCF 9.1 readiness (42)
+## VCF 9.1 readiness (48)
 
 | Rule | Check | Area | Impact | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -50,6 +50,12 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VM-CD-CONNECTED` | CD/DVD drive connected | VM configuration | review | A connected ISO or host device can block vMotion and therefore host maintenance mode. | Disconnect the device. |
 | `VM-USB` | USB device attached | VM configuration | review | A host-attached USB device (often a license dongle) pins the VM to its host. | Move the dongle to a network USB hub or plan downtime for host maintenance. |
 | `VM-SUSPENDED` | Suspended VM | VM configuration | review | Suspended VMs hold a memory state file tied to the CPU feature set and cannot always resume after a host upgrade. | Resume or power off before host maintenance. |
+| `SV-CONFIG-STATUS` | Supervisor is not running | Supervisor | remediate | vCenter reports the Supervisor as configuring, removing or in error: its Kubernetes control plane is not fully available. | Check Workload Management / Supervisor Management in the vSphere Client and resolve the reported condition before any upgrade, converge or import. |
+| `SV-K8S-STATUS` | Supervisor Kubernetes is not ready | Supervisor | remediate | The Supervisor's Kubernetes control plane reports a warning or an error (for example a control plane node not ready). | Fix the control plane nodes (the Messages column names them) before upgrading vCenter or the Supervisor. |
+| `SV-HAPROXY` | Supervisor behind an HAProxy load balancer | Supervisor | remediate | vDS + HAProxy is deprecated in VCF 9.0 (KB 420255), and Broadcom's VCF Upgrade Planner asks to redeploy such a Supervisor with a supported load balancer before upgrading to 9.x. VCF 9.1 converge and import list Supervisor clusters with Avi as supported. | Plan to redeploy the Supervisor with Avi Load Balancer, NSX (VPC) or the Foundation Load Balancer (vCenter 9.x) and move its workloads. |
+| `SV-K8S-BELOW` | Supervisor Kubernetes below what VCF 9.1.1 supports | Supervisor | remediate | Each vCenter release supports three Supervisor Kubernetes minor versions; the vCenter of VCF 9.1.1 supports 1.32–1.34. A Supervisor below that window blocks the vCenter upgrade (KB 428824), and since vCenter 9.0 the Supervisor is no longer upgraded automatically. | Upgrade the Supervisor's Kubernetes version in vCenter before upgrading vCenter; use the VKS Upgrade Planner for the exact path. |
+| `SV-K8S-ABOVE` | Supervisor Kubernetes newer than VCF 9.1.1 supports | Supervisor | blocker | The Supervisor already runs a Kubernetes version newer than the vCenter of VCF 9.1.1 supports. | Target a later VCF 9.1 release whose vCenter supports this Kubernetes version. |
+| `SV-NSX-SEGMENTS` | Supervisor on classic NSX segment networking | Supervisor | review | The vSphere Client in 9.1 no longer deploys a Supervisor on classic NSX segment networking (the API still does); existing ones keep running. New Supervisors use NSX VPC, or VDS networking. | Keep running it as it is; design new Supervisors on NSX VPC (or VDS) networking. |
 
 ## Compatibility with the target vSphere release (8)
 
@@ -64,7 +70,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `GUEST-TERMINATED` | Guest OS no longer supported on vSphere 9.1 | Guest OS | high | Support for this guest operating system is terminated in vSphere 9.1. The VM may keep running but is unsupported. | Migrate the workload to a supported operating system or isolate and retire it before the upgrade. |
 | `GUEST-DEPRECATED` | Guest OS deprecated on vSphere 9.1 | Guest OS | low | The guest operating system is deprecated in vSphere 9.1 and will lose support in a future release. | Add these VMs to the OS modernisation backlog. |
 
-## Estate health (44)
+## Estate health (49)
 
 | Rule | Check | Area | Severity | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -112,4 +118,9 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VM-LATENCY-HIGH` | Latency sensitivity set to high | VM configuration | info | High latency sensitivity needs full CPU and memory reservations and reduces consolidation. | Confirm the setting is intentional and reservations are in place. |
 | `VM-POWERED-OFF` | Powered-off VM | VM configuration | info | Powered-off VMs still consume storage and licences in some models. | Review with owners; archive or delete what is no longer needed. |
 | `VM-DUP-UUID` | Duplicate BIOS UUID | VM configuration | medium | Cloned VMs share a BIOS UUID, which confuses backup, monitoring and licensing tools that key on it. | Regenerate the UUID on the copies. |
+| `SV-UPDATE-AVAILABLE` | Supervisor Kubernetes update available | Supervisor | info | vCenter already holds a newer Supervisor Kubernetes version for this Supervisor. | Upgrade one minor version at a time, after checking the VKS and ClusterClass prerequisites in the release notes. |
+| `SV-NS-ERROR` | vSphere Namespace in error | Supervisor | high | vCenter reports the vSphere Namespace's configuration in error: its workloads, network or storage may not be provisioned. | Open the namespace in the vSphere Client and resolve the reported condition (network, storage policy or quota). |
+| `SV-NS-NO-LIMITS` | vSphere Namespace without resource limits | Supervisor | low | Without limits one namespace can consume the whole Supervisor's CPU, memory or storage. | Set CPU, memory and storage limits that match what the team was promised. |
+| `SV-SERVICE-PENDING` | Supervisor Service not at its desired version | Supervisor | medium | An installation or upgrade of the Supervisor Service did not finish, or it is in error. | Check the service under Supervisor Services and finish or roll back the upgrade. |
+| `SV-IPBLOCK-USAGE` | NSX IP block running out of addresses | Network | medium | VPCs, public subnets and NAT addresses come out of this block; at 80 % used new VPCs or load balancers may soon fail to get addresses. | Add a CIDR to the block, or free addresses that are no longer needed. |
 

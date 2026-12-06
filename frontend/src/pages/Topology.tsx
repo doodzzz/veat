@@ -4,6 +4,7 @@ import type { Row } from "../api";
 import { Icon } from "../components/icons";
 import { NeedsData } from "../components/Layout";
 import { RoleTags } from "../components/roles";
+import { SupervisorChips } from "../components/supervisor";
 import { Badge, Drawer, ErrorBox, Loading, PageHead, Segmented, label, tone, toneColor, useTip } from "../components/ui";
 import { date, gib, int, pct, plural, ratio, speed } from "../format";
 import { usePid, useProject, useView } from "../hooks";
@@ -134,7 +135,12 @@ function TopologyBody() {
                     {plural(c.hosts, "host")} · {int(c.vms_on)} VMs · {int(c.cores)} cores · {gib(c.memory_gib)}
                     {!c.standalone && <> · HA {c.ha_enabled ? "on" : "off"} · DRS {c.drs_enabled ? "on" : "off"}</>}
                   </div>
-                  {(c.tags ?? []).length > 0 && <div style={{ margin: "2px 0 6px" }}><RoleTags tags={c.tags} /></div>}
+                  {((c.tags ?? []).length > 0 || (c.supervisors ?? []).length > 0) && (
+                    <div className="role-tags" style={{ margin: "2px 0 6px" }}>
+                      <RoleTags tags={c.tags ?? []} />
+                      <SupervisorChips items={c.supervisors} pid={pid} />
+                    </div>
+                  )}
                   <div className="topo-hosts">
                     {hosts.map((h) => (
                       <button key={h.host} aria-label={h.host}

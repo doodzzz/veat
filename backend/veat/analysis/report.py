@@ -10,7 +10,7 @@ from typing import Any
 import duckdb
 import xlsxwriter
 
-from . import mgmt, network, queries, refdata, roles, vcd
+from . import mgmt, network, queries, refdata, roles, supervisor, vcd
 
 _SEV_COLORS = {"critical": "#D03B3B", "high": "#EC835A", "medium": "#FAB219", "low": "#86B6EF", "info": "#C3C2B7",
                "blocker": "#D03B3B", "blocked": "#D03B3B", "remediate": "#EC835A", "review": "#FAB219", "ready": "#0CA30C",
@@ -220,6 +220,31 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                    _pick(vcd.vms(cur, settings), ["tenant", "org", "vdc", "vapp", "vm", "vcd_name", "powerstate", "cpus", "memory_gb",
                                                   "used_gb", "os", "networks", "ips", "cluster", "host", "readiness"]),
                    [22, 22, 24, 18, 34, 28, 11, 6, 10, 9, 36, 34, 20, 18, 30, 14])
+
+    sv = supervisor.overview(cur, settings["vcf_release"])
+    if sv.get("present"):
+        book.table("Supervisors", ["vCenter", "Supervisor", "Clusters", "Config status", "Kubernetes status", "Kubernetes",
+                                   f"In the {sv['window']['release'] if sv['window'] else 'target'} window", "Size", "Networking",
+                                   "Load balancer", "Namespaces", "CPU %", "Memory %", "Storage %", "Supervisor Services", "Messages"],
+                   ([x["vcenter"], x["supervisor"], ", ".join(x["clusters"]), x["config_status"], x["k8s_status"], x["k8s_label"],
+                     "" if x["in_window"] is None else "yes" if x["in_window"] else "no", x["size"], x["networking"], x["lb"],
+                     x["namespaces"], x["cpu_pct"], x["mem_pct"], x["storage_pct"], x["services"], x["messages"]] for x in sv["supervisors"]),
+                   [22, 22, 24, 13, 15, 11, 12, 8, 14, 14, 11, 7, 9, 9, 50, 60])
+        book.table("vSphere Namespaces", ["Supervisor", "Namespace", "Config status", "CPU used MHz", "CPU limit MHz", "Memory used MiB",
+                                          "Memory limit MiB", "Storage used MiB", "Storage limit MiB", "VM classes", "Networking", "VPC", "Messages"],
+                   _pick(sv["namespaces"], ["supervisor", "namespace", "config_status", "cpu_used_mhz", "cpu_limit_mhz", "mem_used_mib",
+                                            "mem_limit_mib", "storage_used_mib", "storage_limit_mib", "vm_classes", "network_provider", "vpc",
+                                            "messages"]),
+                   [20, 24, 12, 12, 12, 14, 14, 14, 14, 40, 22, 22, 60])
+        book.table("Supervisor Services", ["Service", "Supervisor", "State", "Installed", "Desired", "Upgrade pending", "Config status"],
+                   _pick(sv["services"], ["service", "supervisor", "state", "installed_version", "desired_version", "pending", "config_status"]),
+                   [30, 22, 12, 26, 26, 14, 14])
+        if sv["vpcs"] or sv["ip_blocks"]:
+            book.table("NSX VPCs", ["Project", "VPC", "Connectivity profile", "Private CIDRs", "Subnets", "Namespaces"],
+                       _pick(sv["vpcs"], ["project", "vpc", "vpc_profile", "private_cidrs", "subnets", "namespaces"]), [16, 26, 20, 36, 30, 30])
+            book.table("NSX IP blocks", ["Project", "IP block", "Kind", "CIDRs", "Used", "Available", "Used %", "Available ranges"],
+                       _pick(sv["ip_blocks"], ["project", "ip_block", "kind", "cidrs", "used_ips", "available_ips", "used_pct", "available_ranges"]),
+                       [16, 22, 14, 30, 9, 10, 8, 40])
 
     def stream(sql: str) -> Iterable[tuple]:
         res = cur.execute(sql)

@@ -21,7 +21,7 @@ from typing import Any
 import duckdb
 
 from ..store import rows
-from . import refdata, roles
+from . import refdata, roles, supervisor
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -294,11 +294,19 @@ def _rules(p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
 
 
 def sizing(cur: Cur, p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
-    req = requirement(p)
     rules = _rules(p, s)
     replace = [str(x) for x in p.get("replace") or []]
     # Only clusters the user tagged for management are candidates (Plan › Cluster roles).
     facts = cluster_facts(cur, replace, management_only=True)
+    want = p.get("cluster") or {}
+    chosen = next((f for f in facts if f["source_id"] == want.get("source_id") and f["cluster"] == want.get("cluster")), None)
+    if chosen is None and facts:
+        chosen = max(facts, key=lambda f: (f["detected_mgmt"], f["hosts"]))
+    # 'detected': the size of the Supervisor already running on the chosen cluster (VEAT Collector exports), else the default
+    size, detected = supervisor.resolve_size(cur, p.get("supervisor_size"),
+                                             [(chosen["source_id"], chosen["cluster"])] if chosen else [])
+    p = {**p, "supervisor_size": size}
+    req = requirement(p)
 
     summary = []
     for f in facts:
@@ -311,10 +319,6 @@ def sizing(cur: Cur, p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
             "dedicated": {k: d[k] for k in ("verdict", "limits", "warnings", "cpu_headroom", "mem_headroom_gb", "storage_headroom_gb")},
         })
 
-    want = p.get("cluster") or {}
-    chosen = next((f for f in facts if f["source_id"] == want.get("source_id") and f["cluster"] == want.get("cluster")), None)
-    if chosen is None and facts:
-        chosen = max(facts, key=lambda f: (f["detected_mgmt"], f["hosts"]))
     selected = None
     if chosen:
         models = []
@@ -343,7 +347,8 @@ def sizing(cur: Cur, p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         {k: r[k] for k in ("source_id", "vcenter", "datacenter", "cluster", "hosts", "reason", "tags")}
         for r in roles.listing(cur) if "management" in r["suggested"]]
     return {"catalog": catalog(), "requirement": req, "rules": rules, "replace": replace, "clusters": summary, "selected": selected,
-            "roles": roles_summary, "suggested_management": suggestions}
+            "roles": roles_summary, "suggested_management": suggestions,
+            "supervisor": {"size": size, "detected": detected}}
 
 
 def components(cur: Cur) -> dict[str, Any]:

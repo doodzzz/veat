@@ -38,7 +38,7 @@ interface Form {
 }
 
 const DEFAULTS: Form = {
-  model: "ha_small", instance: "first", supervisor_size: "small", optional: {}, edge_size: "large", workload_domains: 0, wld_vcenter_size: "medium",
+  model: "ha_small", instance: "first", supervisor_size: "detected", optional: {}, edge_size: "large", workload_domains: 0, wld_vcenter_size: "medium",
   wld_nsx: "dedicated", wld_nsx_size: "large", cpu_ratio: null, mem_ratio: null, ha_failures: null, ds_fill_pct: null,
   vsan_overhead: 1.5, replace: [], cluster: null,
 };
@@ -72,7 +72,7 @@ function sanitize(raw: unknown): Form {
   return {
     model: pick("model", (v) => isName(v)),
     instance: pick("instance", (v) => v === "first" || v === "additional"),
-    supervisor_size: pick("supervisor_size", (v) => typeof v === "string" && ["none", "tiny", "small", "medium", "large"].includes(v)),
+    supervisor_size: pick("supervisor_size", (v) => typeof v === "string" && ["detected", "none", "tiny", "small", "medium", "large"].includes(v)),
     optional: Object.fromEntries(Object.entries((r.optional && typeof r.optional === "object" ? r.optional : {}) as Record<string, unknown>)
       .filter(([k, v]) => isName(k) && typeof v === "boolean")) as Record<string, boolean>,
     edge_size: pick("edge_size", (v) => isName(v, /^[a-z]{1,16}$/)),
@@ -119,6 +119,8 @@ interface SizingResult {
   selected: { cluster: Row; alongside: Scenario; dedicated: Scenario; detected: Row[]; models: Row[] } | null;
   roles: { management: number; workload_compute: number; workload_edge: number; untagged: number; clusters: number };
   suggested_management: Row[];
+  /** The size used, and the Supervisor found on the chosen cluster (VEAT Collector exports). */
+  supervisor?: { size: string; detected: { size: string; supervisor: string; cluster: string } | null };
 }
 
 // ---- helpers --------------------------------------------------------------------------------------------------
@@ -226,6 +228,7 @@ function FitView({ pid }: { pid: string }) {
 
   if (!data) return error ? <div style={{ marginTop: 16 }}>{failed}</div> : <Loading what="Sizing" />;
   const { catalog, requirement: req, rules, selected } = data;
+  const det = data.supervisor?.detected ?? null;
   const lim = { ...LIMITS, ...(data.limits ?? {}) };
   const numberField = (k: LimitKey, value: number, onChange: (v: number) => void) => (
     <NumberInput value={value} min={lim[k].min} max={lim[k].max} step={lim[k].step} integer={lim[k].integer} onChange={onChange} />
@@ -339,6 +342,7 @@ function FitView({ pid }: { pid: string }) {
           <Card title={catalog.supervisor.label} hint="vSphere Supervisor control plane VMs in the management domain">
             <Field label="Control plane size">
               <select className="input" value={f.supervisor_size} onChange={(e) => set("supervisor_size", e.target.value)} aria-label="Supervisor control plane size">
+                <option value="detected">{det ? `As found · ${cap(det.size)} (${det.supervisor})` : `Default · ${cap(catalog.supervisor.default_size)}`}</option>
                 <option value="none">Not deployed</option>
                 {Object.entries(catalog.supervisor.sizes).map(([k, v]) => (
                   <option key={k} value={k}>{cap(k)} · {v.vcpu} vCPU / {v.ram_gb} GB / {v.disk_gb} GB</option>))}
@@ -349,6 +353,11 @@ function FitView({ pid }: { pid: string }) {
               {" "}{catalog.supervisor.nodes.ha} in high availability (one per host). {catalog.supervisor.note}
               {" "}<a href={catalog.supervisor.source} target="_blank" rel="noreferrer">Sizes</a>
             </div>
+            {det && (
+              <div className="help" style={{ marginTop: 6 }}>
+                The export shows Supervisor <b>{det.supervisor}</b> ({det.size}) on {det.cluster}: “As found” sizes for it.
+              </div>
+            )}
           </Card>
         )}
 

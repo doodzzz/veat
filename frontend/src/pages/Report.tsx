@@ -35,7 +35,7 @@ async function fetchFile(url: string): Promise<void> {
 const BUNDLE_PARTS: [string, string][] = [
   ["Executive presentation (.pptx)", "Current state, findings and next steps on about a dozen slides, with an appendix of detail tables. Native charts and tables, editable in PowerPoint."],
   ["Excel workbook (.xlsx)", "Every analysis on its own formatted sheet."],
-  ["CSV files, one per area", "Health findings, VCF 9.1 readiness, import and convergence, hardware and guest OS compatibility, capacity, right-sizing, licensing, cluster roles, management sizing, networking, VCD tenants (when enabled) and the host and VM inventory."],
+  ["CSV files, one per area", "Health findings, VCF 9.1 readiness, import and convergence, hardware and guest OS compatibility, capacity, right-sizing, licensing, cluster roles, management sizing, networking, VCD tenants (when enabled), Supervisors, vSphere Namespaces and NSX VPCs (VEAT Collector exports) and the host and VM inventory."],
   ["README.txt", "Index of every file, the data sources, the targets and how to read the figures."],
 ];
 

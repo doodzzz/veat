@@ -2,14 +2,14 @@
 
 VEAT turns RVTools (or VEAT Collector) exports into a full assessment of a vSphere estate: inventory, capacity and
 failure tolerance, hardware and software compatibility against a chosen vSphere release, estate health,
-and readiness for VMware Cloud Foundation 9.1 — with a web UI, per-project isolation, and an installer
+vSphere Supervisors and NSX VPCs (VEAT Collector), and readiness for VMware Cloud Foundation 9.1 — with a web UI, per-project isolation, and an installer
 for Photon OS 5 that works with or without internet access.
 
 ![Overview](docs/screenshots/overview.png)
 
-| Networking | VCD tenants | Cluster roles |
-|---|---|---|
-| ![Networking](docs/screenshots/networking.png) | ![VCD tenants](docs/screenshots/vcd-tenants.png) | ![Cluster roles](docs/screenshots/cluster-roles.png) |
+| Supervisors & VPCs | Networking | VCD tenants | Cluster roles |
+|---|---|---|---|
+| ![Supervisors and VPCs](docs/screenshots/supervisors.png) | ![Networking](docs/screenshots/networking.png) | ![VCD tenants](docs/screenshots/vcd-tenants.png) | ![Cluster roles](docs/screenshots/cluster-roles.png) |
 
 | VCF 9.1 import & convergence | Executive presentation (reporting bundle) | Core calculation (all projects) |
 |---|---|---|
@@ -21,22 +21,23 @@ for Photon OS 5 that works with or without internet access.
 |---|---|
 | **Projects** | Each assessment is an isolated project: its own imports, settings, findings and checklist answers, stored in one DuckDB file. |
 | **Core calculation** | Across all projects (Projects › Core calculation): physical cores and licensed cores (16-core minimum per CPU) per customer and per project, split by ESX major version (6.7, 7.0, 8.0, 9.0 …). Filter by customer or project. A customer's total counts each host once, from its most recent export, when the same vCenter is in several of its projects. Every host behind the totals is listed, with CSV export. |
-| **Import** | RVTools `.xlsx` (all tabs) or a `.zip` of its CSV exports, and VEAT Collector workbooks or a `.zip` of its `VEAT-Collector_tab<sheet>.csv` files. One export per vCenter; several vCenters per project. Column matching is by normalised header, so RVTools 3.x and 4.x layouts both load. *Data sources* shows which tool and version wrote each export, and when. Re-importing a vCenter replaces its data. |
-| **Topology** | vCenter › datacenter › cluster › host map. Colour hosts by VCF 9.1 verdict, CPU support, CPU or memory usage, or ESXi release. Each cluster has a relationship diagram: switches ↔ hosts ↔ datastores. |
+| **Import** | RVTools `.xlsx` (all tabs) or a `.zip` of its CSV exports, and VEAT Collector workbooks or a `.zip` of its `VEAT-Collector_tab<sheet>.csv` files. VEAT Collector 1.3 exports also carry the vSphere Supervisor and NSX VPC sheets (vSupervisor, vSupervisorNet, vSupervisorService, vNamespace, vVMClass, vZone, vNSXProject, vVPC, vVPCSubnet, vVPCProfile, vIPBlock). One export per vCenter; several vCenters per project. Column matching is by normalised header, so RVTools 3.x and 4.x layouts both load. *Data sources* shows which tool and version wrote each export, and when. Re-importing a vCenter replaces its data. |
+| **Topology** | vCenter › datacenter › cluster › host map. Colour hosts by VCF 9.1 verdict, CPU support, CPU or memory usage, or ESXi release. Each cluster has a relationship diagram: switches ↔ hosts ↔ datastores. Clusters running a vSphere Supervisor carry a Supervisor label (Kubernetes version, state). |
 | **Inventory** | 19 searchable, filterable, sortable grids (VMs, hosts, clusters, datastores, disks, snapshots, NICs, HBAs, port groups, VMkernel adapters, paths …) with a column chooser, per-object findings and CSV export. |
+| **Supervisors & VPCs** | Explore › Supervisors & VPCs, shown when an export carries the VEAT Collector 1.3 Supervisor sheets. Every Supervisor (clusters or zones, state, Kubernetes version and the versions vCenter offers, control plane size, networking: VDS, NSX segments or NSX VPC, load balancer, control plane and workload addresses, usage), its workload networks, vSphere Namespaces (usage against their limits, namespaces without limits, errors), Supervisor Services (installed and desired versions), VM classes, vSphere Zones, NSX projects, VPCs, subnets, connectivity profiles, IP blocks (usage) and every IPv4 range they use. Banners for a Kubernetes version outside the window of the chosen 9.1.x vCenter, HAProxy load balancers and classic NSX segment networking. CSV on every table. |
 | **Capacity** | vCPU:pCore and vRAM:RAM ratios, utilisation, demand after losing N hosts, headroom in vCPU/vRAM/average VMs, storage by type and datastore, right-sizing and reclaim candidates, VCF core licensing estimate. Filter every tab by vCenter, datacenter, cluster, free text or "exceptions only". |
 | **Compatibility** | CPU generations, I/O device drivers, ESXi upgrade paths, guest OS and virtual hardware against vSphere 7.0, 8.0, 9.0 and 9.1 in one matrix. Pick the target release; the whole project is re-analysed. |
-| **VCF 9.1 readiness** | Per-cluster and per-host verdicts (blocked / remediate / review / ready) from 42 automated checks, the upgrade path per cluster, a back-in-time build check for the chosen 9.1.x release, and a manual checklist for what RVTools cannot see. |
-| **VCF 9.1 import & convergence** | For every vCenter, both VCF 9.1 paths side by side: **converge** into the management domain of a new VCF instance (VCF Installer) or **import** as a workload domain of an existing fleet (VCF Operations). Automated checks against the 9.1 supported-configuration rules (vCenter and ESX releases, including which 8.0 U3 patches each 9.1.x accepts and the back-in-time rule, distributed switches, VMkernel adapters on the VDS with static addresses, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain host count and capacity with the Supervisor), the recommended path, per-cluster status, and a manual checklist for ELM, vLCM images, vCenter HA, SDDC Manager, NSX, DNS, SSH and ports. |
-| **Health** | 94 rules in total across hardware, lifecycle, compute, availability, capacity, storage, network, security, VM configuration and guest OS. Every rule states why it matters and what to do. See [docs/RULES.md](docs/RULES.md). |
-| **Networking** | VLANs in use per datacenter, every distributed and standard port group (VLAN, trunk, no-VLAN overlay segments, uplinks, security exceptions), the IP ranges in use (VM subnets inferred at a chosen prefix, exact VMkernel subnets, first/last address, scope, VLANs) and VMkernel networks per cluster (traffic, subnet, gateway, MTU against the switch). Overlaps and conflicts: duplicate IPs, a subnet on several VLANs, an address in another VLAN's range, link-local addresses, a standard port group with different VLANs per host, VMkernel MTU / gateway / subnet mismatches, ranges reused on isolated tenant networks. |
+| **VCF 9.1 readiness** | Per-cluster and per-host verdicts (blocked / remediate / review / ready) from 48 automated checks (including vSphere Supervisors: state, Kubernetes version against the window each 9.1.x vCenter supports, HAProxy, NSX segment networking), the upgrade path per cluster, a back-in-time build check for the chosen 9.1.x release, and a manual checklist for what RVTools cannot see (with the Supervisor prerequisites, such as the vLCM database check and ClusterClass, when Supervisors are present). |
+| **VCF 9.1 import & convergence** | For every vCenter, both VCF 9.1 paths side by side: **converge** into the management domain of a new VCF instance (VCF Installer) or **import** as a workload domain of an existing fleet (VCF Operations). Automated checks against the 9.1 supported-configuration rules (vCenter and ESX releases, including which 8.0 U3 patches each 9.1.x accepts and the back-in-time rule, distributed switches, VMkernel adapters on the VDS with static addresses, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain host count and capacity with the Supervisor; Supervisors running and ready, on a supported load balancer and on a Kubernetes version the 9.1 vCenter supports), the recommended path, per-cluster status, and a manual checklist for ELM, vLCM images, vCenter HA, SDDC Manager, NSX, DNS, SSH and ports. |
+| **Health** | 105 rules in total across hardware, lifecycle, compute, availability, capacity, storage, network, security, VM configuration, guest OS and vSphere Supervisor (configuration and Kubernetes status, HAProxy, namespaces in error or without limits, unfinished Supervisor Service upgrades, NSX IP blocks running out). Every rule states why it matters and what to do. See [docs/RULES.md](docs/RULES.md). |
+| **Networking** | VLANs in use per datacenter, every distributed and standard port group (VLAN, trunk, no-VLAN overlay segments, uplinks, security exceptions), the IP ranges in use (VM subnets inferred at a chosen prefix, exact VMkernel subnets, first/last address, scope, VLANs) and VMkernel networks per cluster (traffic, subnet, gateway, MTU against the switch). Overlaps and conflicts: duplicate IPs, a subnet on several VLANs, an address in another VLAN's range, link-local addresses, a standard port group with different VLANs per host, VMkernel MTU / gateway / subnet mismatches, ranges reused on isolated tenant networks. With VEAT Collector exports, the Supervisor and VPC ranges (Service, Pod, ingress, egress, load balancer, control plane, workload, VPC private CIDRs, IP blocks) are listed and checked against each other, the VM subnets, the VLAN ranges and the VMkernel subnets. |
 | **VCD tenants** | Optional per project. VMware Cloud Director tenants from the names VCD leaves in vCenter (Org VDC and `System vDC` resource pools, organisation and vApp folders, VM names): per tenant and Org VDC the VMs, vApps, vCPU, vRAM, storage, inferred allocation model, networks with VLANs and subnets, clusters, VCF 9.1 readiness, health findings and an indicative mapping to VCF Automation. Tenants by organisation folder, by Org VDC or by a regular expression on the Org VDC name. |
 | **Cluster roles** | Tag each cluster as management, workload compute and/or workload edge (several roles allowed). Suggestions from the VMware appliances found on each cluster and its name; bulk tagging; roles survive re-analysis and re-imports and show in topology, capacity (filter) and cluster pages. |
-| **Sizing** | Can a cluster **tagged for management** host the **VCF 9.1 management components**? Pick the deployment model (Simple, or High availability Small / Medium / Large, from Broadcom's fleet sizing models), first or additional instance, add-ons (NSX Edges, log management, real-time metrics, VCF Operations for networks, Avi), the vSphere Supervisor control plane (one VM in the simple model, three in high availability; Tiny to Large) and workload domains. Every management cluster is checked alongside today's VMs and as a dedicated management cluster: CPU and memory after host failures, shared storage, host count for clustered nodes, largest VM, VCF 9.1 readiness. |
+| **Sizing** | Can a cluster **tagged for management** host the **VCF 9.1 management components**? Pick the deployment model (Simple, or High availability Small / Medium / Large, from Broadcom's fleet sizing models), first or additional instance, add-ons (NSX Edges, log management, real-time metrics, VCF Operations for networks, Avi), the vSphere Supervisor control plane (one VM in the simple model, three in high availability; Tiny to Large, or "as found": the size of the Supervisor already running on the cluster) and workload domains. Every management cluster is checked alongside today's VMs and as a dedicated management cluster: CPU and memory after host failures, shared storage, host count for clustered nodes, largest VM, VCF 9.1 readiness. |
 | **VMware components** | Recognises vCenter, NSX Manager and Edges, SDDC Manager, VMware Cloud Director cells, VCF/Aria Operations, logs, networks, Automation, HCX, SRM, vCLS and more among the VMs (from the annotation, name and guest OS, with a confidence level). Detected management VMs can be marked as replaced in the sizing. |
 | **Web UI** | The look of VMware Cloud Foundation Operations (Clarity design system): dark header, light vertical navigation, Clarity City typeface and icons, light and dark themes that follow the browser or are chosen in the user menu. Everything is served by the appliance (no CDN), so it works offline. Third-party notices: `/LICENSES.txt`. |
 | **CSV export** | Every table has a CSV button: the rows shown (after filters, search and sort), raw values, Excel-friendly. Inventory grids export every matching row. |
-| **Reports** | **Reporting bundle** (one ZIP): an executive presentation (.pptx: current state, findings, import and convergence, sizing, next steps and a roadmap, with an appendix of detail tables; neutral design with the customer name and a *Prepared by* line), the Excel workbook, about 35 CSV files, one per area (health findings, VCF 9.1 readiness, import and convergence, compatibility, capacity, right-sizing, licensing, cluster roles, sizing, networking, VCD, inventory) and a README index. Excel workbook (summary, cluster verdicts, checks, checklist, compatibility matrices, cluster roles, capacity, licensing, VCF 9.1 management fit per model, detected VMware components, VLANs, port groups, IP ranges, VMkernel networks, network conflicts, VCD tenants / Org VDCs / VMs when switched on, hosts, all findings, rule catalogue) and a printable executive summary. |
+| **Reports** | **Reporting bundle** (one ZIP): an executive presentation (.pptx: current state, findings, vSphere Supervisors when present, import and convergence, sizing, next steps and a roadmap, with an appendix of detail tables; neutral design with the customer name and a *Prepared by* line), the Excel workbook, about 35 CSV files, one per area (health findings, VCF 9.1 readiness, import and convergence, compatibility, capacity, right-sizing, licensing, cluster roles, sizing, networking, VCD, Supervisors, namespaces, Supervisor Services, VM classes, zones, NSX projects, VPCs and IP blocks, inventory) and a README index. Excel workbook (summary, cluster verdicts, checks, checklist, compatibility matrices, cluster roles, capacity, licensing, VCF 9.1 management fit per model, detected VMware components, VLANs, port groups, IP ranges, VMkernel networks, network conflicts, VCD tenants / Org VDCs / VMs when switched on, Supervisors / vSphere Namespaces / Supervisor Services / NSX VPCs / IP blocks when present, hosts, all findings, rule catalogue) and a printable executive summary. |
 
 ## Installation (VMware Photon OS)
 
@@ -49,11 +50,11 @@ for Photon OS 5 that works with or without internet access.
 
 ### 2. Install
 
-Copy the VEAT folder (or `veat-1.4.0.tar.gz`) to the appliance and run:
+Copy the VEAT folder (or `veat-1.6.0.tar.gz`) to the appliance and run:
 
 ```bash
-sha256sum -c veat-1.4.0.SHA256SUMS                # optional: verify the download
-tar xzf veat-1.4.0.tar.gz && cd veat-1.4.0
+sha256sum -c veat-1.6.0.SHA256SUMS                # optional: verify the download
+tar xzf veat-1.6.0.tar.gz && cd veat-1.6.0
 sudo ./install.sh                                 # prompts for the admin password
 # options: --port 443 --http-port 80 --admin-password '...' --hostname veat.example.com
 #          --mode online|offline --offline --no-firewall --upgrade -y
@@ -158,7 +159,7 @@ online. An upgrade that brings a new runtime replaces `/opt/veat/python` and reb
 
 Measured on a 2-vCPU build container (Python 3.11, DuckDB 1.5) with generated exports:
 
-| Export | Import | Analysis (94 rules) | Typical view | Networking | VCD tenants | Import & convergence | Reporting bundle | 100-row grid page |
+| Export | Import | Analysis (105 rules) | Typical view | Networking | VCD tenants | Import & convergence | Reporting bundle | 100-row grid page |
 |---|---|---|---|---|---|---|---|---|
 | 1,500 VMs / 48 hosts / 3 MB | 1.2 s | 0.7 s | 20–50 ms | 0.1 s | 25 ms | 50 ms | 2 s (0.6 MB) | 30 ms |
 | 20,000 VMs / 612 hosts / 40 MB (230,000 rows) | 8.0 s | 1.5 s | 35–70 ms | 0.2 s | 50 ms | 70 ms | 6.5 s (4 MB) | 40 ms |
@@ -207,7 +208,9 @@ visitor sets the password. `scripts/build-release.sh` writes `veat-<version>.tar
 A demo export with planted defects for every rule: `python scripts/gen_rvtools.py demo.xlsx --vms 1500`
 (`examples/demo-rvtools-1500vms.xlsx` is one). It also carries four fictional VCD tenants on RUH-PROD-02 and a
 few planted network conflicts (duplicate addresses, a stray address, an MTU mismatch, a VLAN that differs
-between hosts).
+between hosts). `--collector` writes it as VEAT Collector 1.3 does, with two Supervisors (classic NSX segments, and
+VDS behind HAProxy on Kubernetes 1.29); `--vpc` makes it a vCenter 9.0 with one Supervisor on NSX VPC networking,
+an NSX project, two VPCs and IP blocks (`examples/demo-veat-collector-1500vms.xlsx` is one).
 
 ### Layout
 
@@ -217,7 +220,7 @@ frontend/    React + TypeScript UI (Vite); prebuilt into frontend/dist
 packaging/   veat.service (systemd), veat.conf.template, python-runtime.txt (pinned Python)
 scripts/     build-release.sh, gen_rvtools.py (synthetic RVTools generator), gen_rules_doc.py
 docs/        ARCHITECTURE.md, REFERENCE-DATA.md, RULES.md, screenshots
-examples/    demo RVTools export
+examples/    demo RVTools and VEAT Collector exports
 runtime/     CPython 3.14.8 standalone build (release bundle only)
 wheels/      Python dependencies for that Python version (release bundle only)
 install.sh   uninstall.sh   VERSION   CHANGELOG.md

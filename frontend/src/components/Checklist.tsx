@@ -26,6 +26,7 @@ export function Checklist({ items, pid, onSaved, csv, intro, extra }: {
     { key: "area", label: "Area" }, { key: "title", label: "Prerequisite" }, { key: "impact", label: "If not met" },
     { key: "status", label: "Result", value: (i) => ({ open: "Not checked", pass: "Met", fail: "Not met", na: "Not applicable" } as Record<string, string>)[i.status] ?? i.status },
     { key: "note", label: "Note" }, { key: "why", label: "Why it matters" }, { key: "verify", label: "How to verify" },
+    { key: "reference", label: "Reference" },
     ...(extra ? [{ key: "extra", label: extra.label, value: extra.csv }] : []),
   ];
   return (
@@ -48,7 +49,8 @@ export function Checklist({ items, pid, onSaved, csv, intro, extra }: {
                 <tr key={i.id}>
                   <td className="nowrap">{i.area}</td>
                   <td className="wrap"><b style={{ fontWeight: 600 }}>{i.title}</b><div className="sub">{i.why}</div>
-                    <div className="muted" style={{ marginTop: 4 }}>How to verify: {i.verify}</div></td>
+                    <div className="muted" style={{ marginTop: 4 }}>How to verify: {i.verify}
+                      {i.reference && <>{" "}<a href={i.reference} target="_blank" rel="noreferrer">Reference</a></>}</div></td>
                   {extra && <td className="nowrap">{extra.render(i)}</td>}
                   <td><Badge status={i.impact} /></td>
                   <td>

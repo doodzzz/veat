@@ -126,6 +126,206 @@ VCD_RP = {  # CPU limit, CPU reservation (MHz), memory limit, memory reservation
 }
 
 
+# ---- VEAT Collector 1.3: Supervisor and VPC sheets (headers as the collector writes them, without the VI SDK tail)
+WCP_SHEETS = [
+    ("vSupervisor", ["Supervisor", "Supervisor ID", "Config status", "Kubernetes status", "Kubernetes version",
+                     "Available versions", "Last upgraded", "Clusters", "Datacenter", "Zones", "Size", "Network provider",
+                     "API endpoint", "API server management endpoint", "API server cluster endpoint", "API server DNS names",
+                     "API servers", "Control plane network", "Control plane IP mode", "Control plane starting IP",
+                     "Control plane IP count", "Control plane subnet mask", "Control plane gateway", "Control plane floating IP",
+                     "Control plane DNS servers", "Control plane DNS search domains", "Control plane NTP servers",
+                     "Workload DNS servers", "Workload NTP servers", "Primary workload network", "Workload networks",
+                     "Service CIDR", "Pod CIDRs", "Ingress CIDRs", "Egress CIDRs", "Namespace subnet prefix", "Routed mode",
+                     "Distributed switch", "NSX edge cluster", "NSX tier-0 gateway", "NSX project", "VPC connectivity profile",
+                     "Default private CIDRs", "Load balancers", "Control plane storage policy", "Ephemeral storage policy",
+                     "Image storage policy", "Default image registry", "Content libraries", "vSphere Pods",
+                     "Supervisor Services enabled", "CPU used MHz", "CPU capacity MHz", "Memory used MiB", "Memory capacity MiB",
+                     "Storage used MiB", "Storage capacity MiB", "Namespaces", "Supervisor Services", "Messages"]),
+    ("vSupervisorNet", ["Supervisor", "Network", "Primary", "Network provider", "Port group", "IP mode", "Address ranges",
+                        "Subnet mask", "Gateway", "Namespace network CIDRs", "Ingress CIDRs", "Egress CIDRs",
+                        "NSX tier-0 gateway", "Subnet prefix length", "Routed mode", "Namespaces"]),
+    ("vSupervisorService", ["Service", "Service ID", "State", "Description", "Versions", "Supervisor", "Installed version",
+                            "Desired version", "Config status"]),
+    ("vNamespace", ["Namespace", "Supervisor", "Clusters", "Config status", "Description", "Self-service", "Creator",
+                    "CPU used MHz", "Memory used MiB", "Storage used MiB", "CPU limit MHz", "Memory limit MiB",
+                    "Storage limit MiB", "Storage policies", "VM classes", "Content libraries", "Zones", "Network provider",
+                    "Networks", "VPC", "VPC private CIDRs", "Default subnet size", "Access", "Messages"]),
+    ("vVMClass", ["VM class", "vCPUs", "Memory MiB", "CPU reservation %", "Memory reservation %", "vGPU profiles",
+                  "DirectPath I/O devices", "Namespaces", "VMs", "Config status", "Description"]),
+    ("vZone", ["Zone", "Description", "Clusters", "Supervisors", "Namespaces"]),
+    ("vNSXProject", ["Project", "Project ID", "Default", "Description", "NSX path", "External ID", "Gateways",
+                     "Edge clusters", "External IP blocks", "VPC connectivity profiles", "VPCs"]),
+    ("vVPC", ["VPC", "VPC ID", "Project", "NSX path", "External ID", "VPC connectivity profile", "Private CIDRs", "Subnets",
+              "Namespaces"]),
+    ("vVPCSubnet", ["Subnet", "Subnet ID", "External ID", "VPC", "VPC ID", "Project"]),
+    ("vVPCProfile", ["Profile", "Profile ID", "Project", "Default", "Description", "NSX path", "Transit gateway",
+                     "Network stack", "External IP blocks", "Private TGW IP blocks"]),
+    ("vIPBlock", ["IP block", "Project", "Kind", "NSX path", "CIDRs", "Ranges", "Used IPs", "Available IPs",
+                  "Available ranges", "VPC connectivity profiles"]),
+]
+
+
+def wcp_rows(names: dict[str, str], vpc: bool) -> list[tuple[str, dict]]:
+    """Supervisor/VPC rows for the demo estate, deterministic. Two Supervisors in DC-Riyadh:
+
+    * sv-ruh-mgmt on RUH-MGMT-01, NSX segment networking, Kubernetes 1.30, status WARNING, one namespace in ERROR,
+      its egress range overlapping the web VLAN's subnet (10.20.120.0/24);
+    * sv-ruh-prod on RUH-PROD-01: VDS networking behind HAProxy on Kubernetes 1.29 (vCenter 8.0), or - with ``vpc`` - NSX
+      VPC networking on Kubernetes 1.30 (vCenter 9.0), with projects, VPCs, subnets, a connectivity profile and IP blocks.
+    """
+    mgmt, prod = names.get("RUH-MGMT-01", "RUH-MGMT-01"), names.get("RUH-PROD-01", "RUH-PROD-01")
+    out: list[tuple[str, dict]] = []
+    sv = lambda **r: out.append(("vSupervisor", r))  # noqa: E731
+    common = {"Datacenter": "DC-Riyadh", "Control plane IP mode": "STATICRANGE", "Control plane subnet mask": "255.255.255.0",
+              "Control plane gateway": "10.20.10.1", "Control plane DNS servers": "10.20.10.5, 10.20.10.6",
+              "Control plane DNS search domains": "corp.example", "Control plane NTP servers": "10.20.10.7",
+              "Workload DNS servers": "10.20.10.5", "Workload NTP servers": "10.20.10.7", "Service CIDR": "10.96.0.0/23",
+              "Control plane storage policy": "vSAN Default Storage Policy", "Ephemeral storage policy": "vSAN Default Storage Policy",
+              "Image storage policy": "vSAN Default Storage Policy", "Content libraries": "vks-releases"}
+    sv(**common, **{
+        "Supervisor": "sv-ruh-mgmt", "Supervisor ID": "domain-c1012", "Config status": "RUNNING", "Kubernetes status": "WARNING",
+        "Kubernetes version": "v1.30.10+vmware.1-fips-vsc0.1.12-24564738", "Available versions": "", "Last upgraded": "2026-07-14T08:12:44Z",
+        "Clusters": mgmt, "Zones": "", "Size": "TINY", "Network provider": "NSXT_CONTAINER_PLUGIN",
+        "API endpoint": "10.20.230.2", "API server management endpoint": "10.20.10.61", "API server cluster endpoint": "10.20.230.2",
+        "API server DNS names": "sv-mgmt.corp.example", "API servers": "10.20.230.2", "Control plane network": "dvpg-mgmt",
+        "Control plane starting IP": "10.20.10.60", "Control plane IP count": 5, "Control plane floating IP": "",
+        "Primary workload network": "", "Workload networks": "", "Pod CIDRs": "10.244.0.0/20",
+        "Ingress CIDRs": "10.20.230.0/24", "Egress CIDRs": "10.20.120.224/27", "Namespace subnet prefix": 28, "Routed mode": False,
+        "Distributed switch": "DSwitch-RUH-Mgmt", "NSX edge cluster": "ec-ruh-01", "NSX tier-0 gateway": "t0-ruh",
+        "Load balancers": "", "Default image registry": "", "vSphere Pods": True, "Supervisor Services enabled": True,
+        "CPU used MHz": 18400, "CPU capacity MHz": 268800, "Memory used MiB": 151552, "Memory capacity MiB": 4194304,
+        "Storage used MiB": 1843200, "Storage capacity MiB": 30408704, "Namespaces": 2,
+        "Supervisor Services": "Harbor v2.9.1+vmware.1-tkg.1, Contour v1.28.2+vmware.1-tkg.1, vSphere Kubernetes Service 3.3.0+v1.31",
+        "Messages": "WARNING: Kubernetes control plane node SupervisorControlPlaneVM (2) is not ready; ControlPlaneHealthy false (NodeNotReady)"})
+    if vpc:
+        sv(**common, **{
+            "Supervisor": "sv-ruh-prod", "Supervisor ID": "e4b1c2d3-1111-4c3a-9f00-0c2a1b3d4e5f", "Config status": "RUNNING",
+            "Kubernetes status": "READY", "Kubernetes version": "v1.30.10+vmware.1-fips-vsc9.0.1.0-24942037",
+            "Available versions": "v1.31.6+vmware.3-fips-vsc9.0.1.0-24942037", "Last upgraded": "2026-09-02T21:40:10Z",
+            "Clusters": prod, "Zones": "zone-ruh-prod", "Size": "SMALL", "Network provider": "NSX_VPC",
+            "API endpoint": "10.50.0.2", "API server management endpoint": "10.20.10.71", "API server cluster endpoint": "10.50.0.2",
+            "API server DNS names": "sv-prod.corp.example", "API servers": "10.50.0.2", "Control plane network": "dvpg-mgmt",
+            "Control plane starting IP": "10.20.10.70", "Control plane IP count": 5, "Control plane floating IP": "",
+            "Primary workload network": "", "Workload networks": "", "Pod CIDRs": "", "Ingress CIDRs": "", "Egress CIDRs": "",
+            "Namespace subnet prefix": None, "Routed mode": None, "Distributed switch": "DSwitch-RUH-Prod", "NSX edge cluster": "",
+            "NSX tier-0 gateway": "", "NSX project": "default", "VPC connectivity profile": "default",
+            "Default private CIDRs": "172.26.0.0/16", "Load balancers": "", "Default image registry": "",
+            "vSphere Pods": True, "Supervisor Services enabled": True, "CPU used MHz": 96400, "CPU capacity MHz": 768000,
+            "Memory used MiB": 1630208, "Memory capacity MiB": 9437184, "Storage used MiB": 9830400, "Storage capacity MiB": 52428800,
+            "Namespaces": 3, "Supervisor Services": "vSphere Kubernetes Service 3.4.0+v1.33", "Messages": ""})
+    else:
+        sv(**common, **{
+            "Supervisor": "sv-ruh-prod", "Supervisor ID": "domain-c1003", "Config status": "RUNNING", "Kubernetes status": "READY",
+            "Kubernetes version": "v1.29.7+vmware.1-fips-vsc0.1.10-24224934",
+            "Available versions": "v1.30.10+vmware.1-fips-vsc0.1.12-24564738", "Last upgraded": "2025-11-20T19:05:31Z",
+            "Clusters": prod, "Zones": "", "Size": "SMALL", "Network provider": "VSPHERE_NETWORK",
+            "API endpoint": "10.20.160.240", "API server management endpoint": "10.20.10.71", "API server cluster endpoint": "10.20.160.240",
+            "API server DNS names": "sv-prod.corp.example", "API servers": "10.20.160.240", "Control plane network": "dvpg-mgmt",
+            "Control plane starting IP": "10.20.10.70", "Control plane IP count": 5, "Control plane floating IP": "",
+            "Primary workload network": "primary-wl", "Workload networks": "primary-wl, wl-team-data", "Pod CIDRs": "",
+            "Ingress CIDRs": "", "Egress CIDRs": "", "Namespace subnet prefix": None, "Routed mode": None,
+            "Distributed switch": "", "NSX edge cluster": "", "NSX tier-0 gateway": "", "NSX project": "", "VPC connectivity profile": "",
+            "Default private CIDRs": "", "Load balancers": "haproxy-ruh (HA_PROXY) VIPs 10.20.160.240-10.20.160.254 servers 10.20.10.80:5556",
+            "Default image registry": "", "vSphere Pods": False, "Supervisor Services enabled": True,
+            "CPU used MHz": 96400, "CPU capacity MHz": 768000, "Memory used MiB": 1630208, "Memory capacity MiB": 9437184,
+            "Storage used MiB": 9830400, "Storage capacity MiB": 52428800, "Namespaces": 3,
+            "Supervisor Services": "vSphere Kubernetes Service 3.3.0+v1.31", "Messages": ""})
+        out += [("vSupervisorNet", {"Supervisor": "sv-ruh-prod", "Network": "primary-wl", "Primary": True,
+                                    "Network provider": "VSPHERE_NETWORK", "Port group": "dvpg-k8s-vlan160", "IP mode": "STATICRANGE",
+                                    "Address ranges": "10.20.160.10-10.20.160.200", "Subnet mask": "255.255.255.0",
+                                    "Gateway": "10.20.160.1", "Namespaces": "team-payments, sandbox"}),
+                ("vSupervisorNet", {"Supervisor": "sv-ruh-prod", "Network": "wl-team-data", "Primary": False,
+                                    "Network provider": "VSPHERE_NETWORK", "Port group": "dvpg-k8s-vlan161", "IP mode": "STATICRANGE",
+                                    "Address ranges": "10.20.161.10-10.20.161.200", "Subnet mask": "255.255.255.0",
+                                    "Gateway": "10.20.161.1", "Namespaces": "team-data"})]
+    out.append(("vSupervisorNet", {"Supervisor": "sv-ruh-mgmt", "Network": "ncp-default", "Primary": True,
+                                   "Network provider": "NSXT_CONTAINER_PLUGIN", "Namespace network CIDRs": "10.244.0.0/20",
+                                   "Ingress CIDRs": "10.20.230.0/24", "Egress CIDRs": "10.20.120.224/27", "NSX tier-0 gateway": "t0-ruh",
+                                   "Subnet prefix length": 28, "Routed mode": False, "Namespaces": "platform-ops, observability"}))
+    vks = "tkg.vsphere.vmware.com"
+    out += [(("vSupervisorService"), r) for r in [
+        {"Service": "Harbor", "Service ID": "harbor.tanzu.vmware.com", "State": "ACTIVATED", "Description": "Container registry",
+         "Versions": "v2.9.1+vmware.1-tkg.1", "Supervisor": "sv-ruh-mgmt", "Installed version": "v2.9.1+vmware.1-tkg.1",
+         "Desired version": "v2.9.1+vmware.1-tkg.1", "Config status": "CONFIGURED"},
+        {"Service": "Contour", "Service ID": "contour.tanzu.vmware.com", "State": "ACTIVATED", "Description": "Ingress controller",
+         "Versions": "v1.28.2+vmware.1-tkg.1", "Supervisor": "sv-ruh-mgmt", "Installed version": "v1.28.2+vmware.1-tkg.1",
+         "Desired version": "v1.28.2+vmware.1-tkg.1", "Config status": "CONFIGURED"},
+        {"Service": "vSphere Kubernetes Service", "Service ID": vks, "State": "ACTIVATED", "Description": "Kubernetes clusters",
+         "Versions": "3.3.0+v1.31, 3.4.0+v1.33", "Supervisor": "sv-ruh-mgmt", "Installed version": "3.3.0+v1.31",
+         "Desired version": "3.4.0+v1.33", "Config status": "CONFIGURING"},
+        {"Service": "vSphere Kubernetes Service", "Service ID": vks, "State": "ACTIVATED", "Description": "Kubernetes clusters",
+         "Versions": "3.3.0+v1.31, 3.4.0+v1.33", "Supervisor": "sv-ruh-prod",
+         "Installed version": "3.4.0+v1.33" if vpc else "3.3.0+v1.31", "Desired version": "3.4.0+v1.33" if vpc else "3.3.0+v1.31",
+         "Config status": "CONFIGURED"},
+        {"Service": "Velero vSphere Operator", "Service ID": "velero.vsphere.vmware.com", "State": "DEACTIVATED",
+         "Description": "Backup and restore", "Versions": "v1.6.1", "Supervisor": "", "Installed version": "", "Desired version": "",
+         "Config status": ""},
+    ]]
+    prod_net = "VPC" if vpc else "primary-wl"
+    nss = [
+        ("platform-ops", "sv-ruh-mgmt", mgmt, "ERROR", 4200, 16384, 204800, 20000, 65536, 1048576, "NSXT_CONTAINER_PLUGIN", "ncp-default",
+         "", "", "ERROR: Namespace network ncp-default: failed to allocate subnet (IP pool exhausted)"),
+        ("observability", "sv-ruh-mgmt", mgmt, "RUNNING", 6100, 24576, 307200, None, None, None, "NSXT_CONTAINER_PLUGIN", "ncp-default",
+         "", "", ""),
+        ("team-payments", "sv-ruh-prod", prod, "RUNNING", 38200, 524288, 2457600, 96000, 1048576, 4194304,
+         "NSX_VPC" if vpc else "VSPHERE_NETWORK", prod_net, "team-payments-vpc" if vpc else "", "172.27.0.0/24, 10.20.110.0/26" if vpc else "", ""),
+        ("team-data", "sv-ruh-prod", prod, "RUNNING", 41000, 786432, 4915200, 120000, 1048576, 8388608,
+         "NSX_VPC" if vpc else "VSPHERE_NETWORK", "VPC" if vpc else "wl-team-data", "sv-ruh-prod-vpc" if vpc else "", "", ""),
+        ("sandbox", "sv-ruh-prod", prod, "RUNNING", 2600, 65536, 102400, None, None, 512000,
+         "NSX_VPC" if vpc else "VSPHERE_NETWORK", prod_net, "sv-ruh-prod-vpc" if vpc else "", "", ""),
+    ]
+    for ns, sup, cl, st, cpu, mem, sto, cl_cpu, cl_mem, cl_sto, prov, nets, vpc_name, vpc_cidrs, msg in nss:
+        out.append(("vNamespace", {
+            "Namespace": ns, "Supervisor": sup, "Clusters": cl, "Config status": st, "Description": "", "Self-service": ns == "sandbox",
+            "Creator": "administrator@vsphere.local", "CPU used MHz": cpu, "Memory used MiB": mem, "Storage used MiB": sto,
+            "CPU limit MHz": cl_cpu, "Memory limit MiB": cl_mem, "Storage limit MiB": cl_sto,
+            "Storage policies": "vSAN Default Storage Policy" if sup == "sv-ruh-mgmt" else "Gold-Tier (2097152 MiB), Silver-Tier",
+            "VM classes": "best-effort-small, guaranteed-medium" + (", gpu-a100-8c" if ns == "team-data" else ""),
+            "Content libraries": "vks-releases", "Zones": "zone-ruh-prod" if vpc and sup == "sv-ruh-prod" else "",
+            "Network provider": prov, "Networks": nets, "VPC": vpc_name, "VPC private CIDRs": vpc_cidrs,
+            "Default subnet size": 16 if vpc_name else None,
+            "Access": "devops@corp.example (EDIT), auditors@corp.example (VIEW)", "Messages": msg}))
+    for name, cpu, mem, cres, mres, vgpu, nss_, vms in [
+            ("best-effort-small", 2, 4096, 0, 0, "", "platform-ops, observability, team-payments, team-data, sandbox", 46),
+            ("guaranteed-medium", 2, 8192, 100, 100, "", "platform-ops, observability, team-payments, team-data, sandbox", 31),
+            ("best-effort-xlarge", 4, 32768, 0, 0, "", "", 0),
+            ("gpu-a100-8c", 8, 65536, 100, 100, "grid_a100-8c", "team-data", 2)]:
+        out.append(("vVMClass", {"VM class": name, "vCPUs": cpu, "Memory MiB": mem, "CPU reservation %": cres,
+                                 "Memory reservation %": mres, "vGPU profiles": vgpu, "DirectPath I/O devices": "",
+                                 "Namespaces": nss_, "VMs": vms, "Config status": "READY", "Description": ""}))
+    if vpc:
+        out.append(("vZone", {"Zone": "zone-ruh-prod", "Description": "Riyadh production", "Clusters": prod,
+                              "Supervisors": "sv-ruh-prod", "Namespaces": "sandbox, team-data, team-payments"}))
+        out.append(("vNSXProject", {"Project": "default", "Project ID": "default", "Default": True, "Description": "",
+                                    "NSX path": "/orgs/default/projects/default", "External ID": "/orgs/default/projects/default",
+                                    "Gateways": "t0-ruh", "Edge clusters": "ec-ruh-01", "External IP blocks": "ext-ruh (10.50.0.0/22)",
+                                    "VPC connectivity profiles": "default", "VPCs": "sv-ruh-prod-vpc, team-payments-vpc"}))
+        for v, pid, cidrs, subnets, nss_ in [("sv-ruh-prod-vpc", "sv-ruh-prod-vpc-01", "172.26.0.0/16", "public-a, private-a", "team-data, sandbox"),
+                                             ("team-payments-vpc", "team-payments-vpc-01", "172.27.0.0/24, 10.20.110.0/26", "private-b", "team-payments")]:
+            out.append(("vVPC", {"VPC": v, "VPC ID": pid, "Project": "default", "NSX path": f"/orgs/default/projects/default/vpcs/{pid}",
+                                 "External ID": f"/orgs/default/projects/default/vpcs/{pid}", "VPC connectivity profile": "default",
+                                 "Private CIDRs": cidrs, "Subnets": subnets, "Namespaces": nss_}))
+        for s_, v, pid in [("public-a", "sv-ruh-prod-vpc", "sv-ruh-prod-vpc-01"), ("private-a", "sv-ruh-prod-vpc", "sv-ruh-prod-vpc-01"),
+                           ("private-b", "team-payments-vpc", "team-payments-vpc-01")]:
+            out.append(("vVPCSubnet", {"Subnet": s_, "Subnet ID": f"{pid}-{s_}", "External ID": f"/orgs/default/projects/default/vpcs/{pid}/subnets/{s_}",
+                                       "VPC": v, "VPC ID": pid, "Project": "default"}))
+        out.append(("vVPCProfile", {"Profile": "default", "Profile ID": "default", "Project": "default", "Default": True,
+                                    "Description": "", "NSX path": "/orgs/default/projects/default/vpc-connectivity-profiles/default",
+                                    "Transit gateway": "/orgs/default/projects/default/transit-gateways/default",
+                                    "Network stack": "CENTRALIZED", "External IP blocks": "ext-ruh (10.50.0.0/22)",
+                                    "Private TGW IP blocks": "tgw-private (100.96.0.0/16)"}))
+        out += [("vIPBlock", {"IP block": "ext-ruh", "Project": "default", "Kind": "External", "NSX path": "/infra/ip-blocks/ext-ruh",
+                              "CIDRs": "10.50.0.0/22", "Ranges": "", "Used IPs": 870, "Available IPs": 154,
+                              "Available ranges": "10.50.3.102-10.50.3.255", "VPC connectivity profiles": "default"}),
+                ("vIPBlock", {"IP block": "tgw-private", "Project": "default", "Kind": "Private TGW",
+                              "NSX path": "/orgs/default/projects/default/infra/ip-blocks/tgw-private", "CIDRs": "100.96.0.0/16",
+                              "Ranges": "", "Used IPs": 16, "Available IPs": 65520, "Available ranges": "100.96.0.16-100.96.255.255",
+                              "VPC connectivity profiles": "default"})]
+    out += [("vHealth", {"Name": "sv-ruh-mgmt", "Message": "Supervisor Kubernetes status is WARNING.", "Message type": "Supervisor"}),
+            ("vHealth", {"Name": "platform-ops", "Message": "vSphere Namespace configuration status is ERROR.", "Message type": "Supervisor"})]
+    return out
+
+
 class Book:
     """Thin xlsxwriter wrapper: one sheet per tab, rows appended as dicts."""
 
@@ -153,7 +353,11 @@ def wchoice(rng, items):
     return rng.choices(items, weights=[i[-2] for i in items], k=1)[0]
 
 
-def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "") -> dict:
+def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", collector: bool = False,
+          vpc: bool = False) -> dict:
+    """Write a synthetic export. ``collector``: as VEAT Collector writes it (its vMetaData plus the Supervisor and
+    VPC sheets); ``vpc`` (implies ``collector``): a vCenter 9.0 whose Supervisor uses NSX VPC networking."""
+    collector = collector or vpc
     rng = random.Random(seed)
     # Larger estates are modelled as additional copies of each cluster, never as oversized clusters.
     CLUSTERS = []
@@ -265,14 +469,24 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "") -> d
                            "Revision", "Level", "UUID", "Object ID"] + TAIL)
     b.sheet("vLicense", ["Name", "Key", "Labels", "Cost Unit", "Total", "Used", "Expiration Date", "Features"] + TAIL)
     b.sheet("vHealth", ["Name", "Message", "Message type"] + TAIL)
-    b.sheet("vMetaData", ["RVTools major version", "RVTools version", "xlsx version", "Server", "ExecutionTime"])
+    if collector:
+        for sheet, headers in WCP_SHEETS:
+            b.sheet(sheet, headers + TAIL)
+        b.sheet("vMetaData", ["VEAT-Collector major version", "VEAT-Collector version", "xlsx creation datetime", "Server"])
+    else:
+        b.sheet("vMetaData", ["RVTools major version", "RVTools version", "xlsx version", "Server", "ExecutionTime"])
 
+    vc_ver, vc_patch, vc_build = ("9.0.1", "00000", "24957454") if vpc else ("8.0.3", "00600", "24853646")
     b.add("vSource", {"Name": "VMware vCenter Server", "OS type": "linux-x64", "API type": "VirtualCenter",
-                      "API version": "8.0.3.0", "Version": "8.0.3", "Patch level": "00600", "Build": "24853646",
-                      "Fullname": "VMware vCenter Server 8.0.3 build-24853646", "Product name": "VMware VirtualCenter Server",
-                      "Product version": "8.0", "Product line": "vpx", "Vendor": "VMware, Inc.", **tail})
-    b.add("vMetaData", {"RVTools major version": "4.7", "RVTools version": "4.7.1.4", "xlsx version": "2.0",
-                        "Server": vcenter, "ExecutionTime": NOW.strftime("%Y/%m/%d %H:%M:%S")})
+                      "API version": f"{vc_ver}.0", "Version": vc_ver, "Patch level": vc_patch, "Build": vc_build,
+                      "Fullname": f"VMware vCenter Server {vc_ver} build-{vc_build}", "Product name": "VMware VirtualCenter Server",
+                      "Product version": vc_ver[:3], "Product line": "vpx", "Vendor": "VMware, Inc.", **tail})
+    if collector:
+        b.add("vMetaData", {"VEAT-Collector major version": "1.3", "VEAT-Collector version": "1.3.0",
+                            "xlsx creation datetime": NOW, "Server": vcenter})
+    else:
+        b.add("vMetaData", {"RVTools major version": "4.7", "RVTools version": "4.7.1.4", "xlsx version": "2.0",
+                            "Server": vcenter, "ExecutionTime": NOW.strftime("%Y/%m/%d %H:%M:%S")})
     for name, total, used, exp in [("VMware vSphere 8 Enterprise Plus", "96", "92", "Never"),
                                    ("VMware vCenter Server 8 Standard", "1", "1", "Never"),
                                    ("Evaluation Mode", "0", "2", "2026/11/01 00:00:00")]:
@@ -856,6 +1070,10 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "") -> d
         d = rng.choice(datastores)
         b.add("vHealth", {"Name": f"[{d['name']}] decom-{rng.randint(100, 999)}/decom-{rng.randint(100, 999)}_{i}.vmdk",
                           "Message": "Possibly a Zombie vmdk file! Please check.", "Message type": "Zombie", **tail})
+    if collector:
+        names = {c["name"]: c["cname"] for c in CLUSTERS if not c.get("standalone")}
+        for sheet, row in wcp_rows(names, vpc):
+            b.add(sheet, {**row, **tail})
     b.close()
     stats.update(hosts=len(hosts), clusters=sum(1 for c in CLUSTERS if not c.get("standalone")), datastores=len(datastores))
     return stats
@@ -868,8 +1086,10 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--vcenter", default="vcsa01.corp.example")
     ap.add_argument("--prefix", default="", help="cluster name prefix, to simulate a second vCenter")
+    ap.add_argument("--collector", action="store_true", help="write it as VEAT Collector does, with Supervisor sheets")
+    ap.add_argument("--vpc", action="store_true", help="VEAT Collector export of a vCenter 9.0 with NSX VPC networking")
     args = ap.parse_args()
-    print(build(args.output, args.vms, args.seed, args.vcenter, args.prefix))
+    print(build(args.output, args.vms, args.seed, args.vcenter, args.prefix, args.collector, args.vpc))
 
 
 if __name__ == "__main__":

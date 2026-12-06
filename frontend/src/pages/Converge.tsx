@@ -25,6 +25,8 @@ interface VCenter {
   recommended: PathId; reason: string; converge: PathVerdict; import: PathVerdict;
   mgmt: { cluster: string; why: string; verdict: string; limits: string[]; warnings: string[] } | null;
   checks: ConvCheck[]; vc_vm: string | null; vc_vm_location: string | null;
+  /** Management requirement with the Supervisor size used for this vCenter ('detected': the one on its management cluster). */
+  requirement?: Row; supervisor?: { size: string; detected: { size: string; supervisor: string; cluster: string } | null };
 }
 interface ConvergeData {
   release: { id: string; label: string; ga: string };
@@ -33,6 +35,8 @@ interface ConvergeData {
   models: { id: string; label: string; ha: boolean }[];
   requirement: Row;
   supervisor_size: string;
+  supervisor_requested: string;
+  supervisor_detected: { size: string; supervisor: string; cluster: string } | null;
   supervisor_sizes: string[];
   note: string;
   sources: Record<string, string>;
@@ -44,7 +48,7 @@ interface ConvergeData {
   summary: { vcenters: number; converge_ready: number; import_ready: number; fix_first: number; candidate: string | null; manual_open: number };
 }
 
-const SUPERVISOR = ["none", "tiny", "small", "medium", "large"];
+const SUPERVISOR = ["detected", "none", "tiny", "small", "medium", "large"];
 const RANK: Record<string, number> = { fail: 0, warn: 1, info: 2, na: 3, pass: 4 };
 const PATH_TITLE: Record<PathId, string> = { converge: "Converge as the management domain", import: "Import as a workload domain" };
 const PATH_HOW: Record<PathId, string> = {
@@ -60,6 +64,7 @@ function PathBox({ vc, path, data, model, supervisor, onModel, onSupervisor }: {
 }) {
   const pv = vc[path];
   const recommended = vc.recommended === path;
+  const need = vc.requirement ?? data.requirement;
   return (
     <div className={`pathbox${recommended ? " on" : ""}`}>
       <div className="spread" style={{ gap: 8, alignItems: "flex-start" }}>
@@ -90,11 +95,16 @@ function PathBox({ vc, path, data, model, supervisor, onModel, onSupervisor }: {
                   {data.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                 </select>
                 <select className="input sm" value={supervisor} onChange={(e) => onSupervisor(e.target.value)} aria-label="Supervisor control plane size">
-                  {data.supervisor_sizes.map((s) => <option key={s} value={s}>{s === "none" ? "No Supervisor" : `Supervisor ${cap(s)}`}</option>)}
+                  {data.supervisor_sizes.map((s) => (
+                    <option key={s} value={s}>
+                      {s === "detected" ? (vc.supervisor?.detected ? `Supervisor as found · ${cap(vc.supervisor.detected.size)}` : "Supervisor default size")
+                        : s === "none" ? "No Supervisor" : `Supervisor ${cap(s)}`}
+                    </option>))}
                 </select>
               </div>
               <div className="help" style={{ marginTop: 4 }}>
-                Needs {int(data.requirement.vcpu)} vCPU, {int(data.requirement.ram_gb)} GB memory and {int(data.requirement.disk_gb)} GB disk alongside today's VMs.
+                Needs {int(need.vcpu)} vCPU, {int(need.ram_gb)} GB memory and {int(need.disk_gb)} GB disk alongside today's VMs
+                {vc.supervisor?.detected && supervisor === "detected" ? ` (Supervisor ${vc.supervisor.detected.supervisor} kept at ${vc.supervisor.detected.size})` : ""}.
               </div>
             </dd>
           </>
@@ -130,13 +140,13 @@ function CheckDrawer({ c, onClose }: { c: ConvCheck; onClose: () => void }) {
 function ConvergeBody() {
   const pid = usePid();
   const refresh = useRefreshProject();
-  const [stored, setOpts] = useStored<unknown>(`veat.converge.${pid}`, { model: "ha_small", supervisor_size: "small" });
+  const [stored, setOpts] = useStored<unknown>(`veat.converge.${pid}`, { model: "ha_small", supervisor_size: "detected" });
   const opts = useMemo(() => {
     // stored choices from an older release may no longer be valid: fall back rather than fail the page
     const o = (stored && typeof stored === "object" ? stored : {}) as Record<string, unknown>;
     return {
       model: typeof o.model === "string" && /^[a-z0-9_]{1,32}$/.test(o.model) ? o.model : "ha_small",
-      supervisor_size: typeof o.supervisor_size === "string" && SUPERVISOR.includes(o.supervisor_size) ? o.supervisor_size : "small",
+      supervisor_size: typeof o.supervisor_size === "string" && SUPERVISOR.includes(o.supervisor_size) ? o.supervisor_size : "detected",
     };
   }, [stored]);
   const { data, error, isLoading, isFetching } = useQuery({

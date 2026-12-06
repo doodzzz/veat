@@ -91,6 +91,11 @@ def converge_import() -> dict[str, Any]:
     return load()["vcf"].get("converge_import") or bundled()["vcf"]["converge_import"]
 
 
+def supervisor_rules() -> dict[str, Any]:
+    """vSphere Supervisor rules for VCF 9.1 (Kubernetes window per release, notes); packs before 2026.12.1 lack them."""
+    return load()["vcf"].get("supervisor") or bundled()["vcf"]["supervisor"]
+
+
 def vcenter_builds() -> list[list[Any]]:
     """[build, label, version, released] per vCenter release (packs before 2026.10.3 lack them)."""
     return load().get("vcenter_builds") or bundled()["vcenter_builds"]

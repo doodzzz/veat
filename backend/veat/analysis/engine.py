@@ -9,13 +9,13 @@ from typing import Any
 import duckdb
 
 from ..rvtools.importer import ensure_schema
-from . import derive, network, readiness, refdata, roles, rules, vcd
+from . import derive, network, readiness, refdata, roles, rules, supervisor, vcd
 from . import settings as settings_mod
 
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 3
+ENGINE_VERSION = 4
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (
@@ -50,6 +50,7 @@ def analyze(cur: duckdb.DuckDBPyConnection, stored_settings: dict[str, Any] | No
     derive.build(cur, int(s["ha_failures"]))
     network.build(cur)
     vcd.build(cur)
+    supervisor.build(cur)
     cur.execute(_FINDING_DDL)
     roles.ensure(cur)
 
@@ -84,9 +85,10 @@ def project_stats(cur: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                (SELECT count(*) FROM host_x), (SELECT count(*) FROM cluster_x WHERE NOT standalone),
                (SELECT count(*) FROM datastore_x),
                (SELECT count(*) FROM finding_v WHERE list_contains(tracks, 'health') AND severity IN ('critical', 'high')),
-               (SELECT count(*) FROM finding_v WHERE readiness = 'blocker')
+               (SELECT count(*) FROM finding_v WHERE readiness = 'blocker'),
+               (SELECT count(*) FROM sv), (SELECT count(*) FROM nsx_vpc)
     """).fetchone()
-    keys = ("sources", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers")
+    keys = ("sources", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers", "supervisors", "vpcs")
     return dict(zip(keys, row))
 
 

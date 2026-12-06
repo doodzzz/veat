@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from . import refdata
+from . import refdata, supervisor
 from .derive import STANDALONE
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -44,6 +44,7 @@ HOST = "source_id, 'host' AS object_type, host AS object, datacenter, cluster, h
 VM = "source_id, 'vm' AS object_type, vm AS object, datacenter, cluster, host"
 CLUSTER = "source_id, 'cluster' AS object_type, cluster AS object, datacenter, cluster, NULL AS host"
 DS = "source_id, 'datastore' AS object_type, name AS object, datacenter, clusters AS cluster, NULL AS host"
+SV = "source_id, 'supervisor' AS object_type, supervisor AS object, datacenter, array_to_string(cluster_list, ', ') AS cluster, NULL AS host"
 BAD_CPU = "('discontinued', 'not_supported')"
 LEGACY_NIC = "regexp_matches(lower(n.adapter), 'vlance|vmxnet ?2|flexible|pcnet')"
 
@@ -63,6 +64,11 @@ def build(s: dict[str, Any]) -> list[Rule]:
     vcf_min_esx = refdata.version_num(vcf["min_source_esx"])
     release = next((r for r in vcf["releases"] if r["id"] == s["vcf_release"]), vcf["releases"][-1])
     max_hw = pack.get("virtual_hardware", {}).get(target, 99)
+    svr = refdata.supervisor_rules()
+    win = supervisor.k8s_window(release["id"])
+    win_lo, win_hi = win or (0, 9999)
+    win_text = f"{supervisor.minor_label(win_lo)}–{supervisor.minor_label(win_hi)}" if win else "?"
+    ipb_warn, ipb_crit = svr.get("ipblock_warn_pct", 80), svr.get("ipblock_crit_pct", 95)
     driver_join = """
         FROM (SELECT source_id, host, datacenter, cluster, device, driver, 'NIC' AS kind, NULL AS model FROM host_nic
               UNION ALL
@@ -663,6 +669,98 @@ def build(s: dict[str, Any]) -> list[Rule]:
               FROM (SELECT *, count(*) OVER (PARTITION BY vm_uuid) AS n FROM vm_x WHERE vm_uuid IS NOT NULL AND NOT template) WHERE n > 1""",
           "Cloned VMs share a BIOS UUID, which confuses backup, monitoring and licensing tools that key on it.",
           "Regenerate the UUID on the copies.",
+          ),
+
+        # ------------------------------------------------------------------ vSphere Supervisor (VEAT Collector exports)
+        R("SV-CONFIG-STATUS", "Supervisor is not running", "Supervisor", "high",
+          f"""SELECT {SV}, 'Configuration status ' || config_status || coalesce(': ' || nullif(messages, ''), '') AS detail, NULL AS value,
+                     CASE WHEN config_status = 'ERROR' THEN 'critical' ELSE 'high' END AS severity
+              FROM sv_x WHERE config_status NOT IN ('', 'RUNNING')""",
+          "vCenter reports the Supervisor as configuring, removing or in error: its Kubernetes control plane is not fully available.",
+          "Check Workload Management / Supervisor Management in the vSphere Client and resolve the reported condition before any upgrade, converge or import.",
+          ("health", "vcf"), "remediate"),
+        R("SV-K8S-STATUS", "Supervisor Kubernetes is not ready", "Supervisor", "high",
+          f"""SELECT {SV}, 'Kubernetes status ' || k8s_status || coalesce(': ' || nullif(messages, ''), '') AS detail, NULL AS value,
+                     CASE WHEN k8s_status = 'ERROR' THEN 'critical' ELSE 'high' END AS severity
+              FROM sv_x WHERE k8s_status NOT IN ('', 'READY')""",
+          "The Supervisor's Kubernetes control plane reports a warning or an error (for example a control plane node not ready).",
+          "Fix the control plane nodes (the Messages column names them) before upgrading vCenter or the Supervisor.",
+          ("health", "vcf"), "remediate"),
+        R("SV-HAPROXY", "Supervisor behind an HAProxy load balancer", "Supervisor", "medium",
+          f"""SELECT {SV}, 'VDS networking with ' || coalesce(load_balancers, 'HAProxy') AS detail, NULL AS value
+              FROM sv_x WHERE lb = 'HAProxy'""",
+          "vDS + HAProxy is deprecated in VCF 9.0 (KB 420255), and Broadcom's VCF Upgrade Planner asks to redeploy such a Supervisor "
+          "with a supported load balancer before upgrading to 9.x. VCF 9.1 converge and import list Supervisor clusters with Avi as supported.",
+          "Plan to redeploy the Supervisor with Avi Load Balancer, NSX (VPC) or the Foundation Load Balancer (vCenter 9.x) and move its workloads.",
+          ("health", "vcf"), "remediate", src.get("kb420255")),
+        R("SV-K8S-BELOW", f"Supervisor Kubernetes below what {release['label']} supports", "Supervisor", "high",
+          f"""SELECT {SV}, 'Kubernetes ' || coalesce(k8s_label, k8s_version) || ': vCenter {release['id']} supports Supervisor Kubernetes {win_text}. '
+                     || 'Upgrade the Supervisor one minor version at a time to at least {supervisor.minor_label(win_lo)} before the vCenter upgrade'
+                     || CASE WHEN k8s_minor < {win_lo} - 1 THEN ' (a later Kubernetes version may first need an intermediate vCenter release)' ELSE '' END
+                     || '.' AS detail, k8s_minor / 100.0 AS value
+              FROM sv_x WHERE k8s_minor IS NOT NULL AND k8s_minor < {win_lo}""",
+          f"Each vCenter release supports three Supervisor Kubernetes minor versions; the vCenter of {release['label']} supports {win_text}. "
+          "A Supervisor below that window blocks the vCenter upgrade (KB 428824), and since vCenter 9.0 the Supervisor is no longer upgraded automatically.",
+          "Upgrade the Supervisor's Kubernetes version in vCenter before upgrading vCenter; use the VKS Upgrade Planner for the exact path.",
+          ("vcf",), "remediate", src.get("supervisor91rn")),
+        R("SV-K8S-ABOVE", f"Supervisor Kubernetes newer than {release['label']} supports", "Supervisor", "high",
+          f"""SELECT {SV}, 'Kubernetes ' || coalesce(k8s_label, k8s_version) || ': vCenter {release['id']} supports only {win_text}; '
+                     || 'a Supervisor cannot be downgraded, so choose a later VCF 9.1 release.' AS detail, k8s_minor / 100.0 AS value
+              FROM sv_x WHERE k8s_minor IS NOT NULL AND k8s_minor > {win_hi}""",
+          f"The Supervisor already runs a Kubernetes version newer than the vCenter of {release['label']} supports.",
+          "Target a later VCF 9.1 release whose vCenter supports this Kubernetes version.",
+          ("vcf",), "blocker", src.get("supervisor91rn")),
+        R("SV-NSX-SEGMENTS", "Supervisor on classic NSX segment networking", "Supervisor", "info",
+          f"""SELECT {SV}, 'NSX segment networking (NCP)' || coalesce(', tier-0 ' || nsx_t0, '') AS detail, NULL AS value
+              FROM sv_x WHERE network_provider = 'NSXT_CONTAINER_PLUGIN'""",
+          svr.get("nsx_segments") or "The vSphere Client in 9.1 no longer deploys Supervisors on classic NSX segment networking.",
+          "Keep running it as it is; design new Supervisors on NSX VPC (or VDS) networking.",
+          ("health", "vcf"), "review", src.get("supervisor91rn")),
+        R("SV-UPDATE-AVAILABLE", "Supervisor Kubernetes update available", "Supervisor", "info",
+          f"""SELECT {SV}, 'Running ' || coalesce(k8s_label, k8s_version) || '; vCenter offers '
+                     || array_to_string(list_transform(string_split(available_versions, ','),
+                                                       v -> coalesce(nullif(regexp_extract(trim(v), 'v?(\\d+\\.\\d+(\\.\\d+)?)', 1), ''), trim(v))), ', ')
+                     AS detail, NULL AS value
+              FROM sv_x WHERE available_versions IS NOT NULL""",
+          "vCenter already holds a newer Supervisor Kubernetes version for this Supervisor.",
+          "Upgrade one minor version at a time, after checking the VKS and ClusterClass prerequisites in the release notes.",
+          ),
+        R("SV-NS-ERROR", "vSphere Namespace in error", "Supervisor", "high",
+          """SELECT n.source_id, 'namespace' AS object_type, n.namespace AS object, s.datacenter, n.clusters AS cluster, NULL AS host,
+                     'Namespace on ' || n.supervisor || coalesce(': ' || nullif(n.messages, ''), '') AS detail, NULL AS value
+              FROM sv_ns_x n LEFT JOIN sv_x s USING (source_id, supervisor) WHERE n.config_status = 'ERROR'""",
+          "vCenter reports the vSphere Namespace's configuration in error: its workloads, network or storage may not be provisioned.",
+          "Open the namespace in the vSphere Client and resolve the reported condition (network, storage policy or quota).",
+          ),
+        R("SV-NS-NO-LIMITS", "vSphere Namespace without resource limits", "Supervisor", "low",
+          """SELECT n.source_id, 'namespace' AS object_type, n.namespace AS object, s.datacenter, n.clusters AS cluster, NULL AS host,
+                     'No ' || concat_ws(', ', CASE WHEN n.cpu_limit_mhz IS NULL THEN 'CPU' END, CASE WHEN n.mem_limit_mib IS NULL THEN 'memory' END,
+                                        CASE WHEN n.storage_limit_mib IS NULL THEN 'storage' END) || ' limit on ' || n.supervisor AS detail,
+                     NULL AS value
+              FROM sv_ns_x n LEFT JOIN sv_x s USING (source_id, supervisor)
+              WHERE n.cpu_limit_mhz IS NULL OR n.mem_limit_mib IS NULL OR n.storage_limit_mib IS NULL""",
+          "Without limits one namespace can consume the whole Supervisor's CPU, memory or storage.",
+          "Set CPU, memory and storage limits that match what the team was promised.",
+          ),
+        R("SV-SERVICE-PENDING", "Supervisor Service not at its desired version", "Supervisor", "medium",
+          """SELECT v.source_id, 'supervisor_service' AS object_type, v.service || ' on ' || v.supervisor AS object, s.datacenter,
+                     array_to_string(s.cluster_list, ', ') AS cluster, NULL AS host,
+                     'Installed ' || coalesce(nullif(v.installed_version, ''), '?') || ', desired ' || coalesce(nullif(v.desired_version, ''), '?')
+                     || coalesce(' (' || nullif(v.config_status, '') || ')', '') AS detail, NULL AS value,
+                     CASE WHEN v.config_status = 'ERROR' THEN 'high' ELSE 'medium' END AS severity
+              FROM sv_svc_x v LEFT JOIN sv_x s USING (source_id, supervisor)
+              WHERE v.supervisor IS NOT NULL AND (v.pending OR v.config_status = 'ERROR')""",
+          "An installation or upgrade of the Supervisor Service did not finish, or it is in error.",
+          "Check the service under Supervisor Services and finish or roll back the upgrade.",
+          ),
+        R("SV-IPBLOCK-USAGE", "NSX IP block running out of addresses", "Network", "medium",
+          f"""SELECT source_id, 'ip_block' AS object_type, ip_block AS object, NULL AS datacenter, NULL AS cluster, NULL AS host,
+                     kind || ' block of project ' || coalesce(project, '?') || ': ' || used_ips || ' of ' || total_ips || ' addresses used ('
+                     || used_pct || ' %)' AS detail, used_pct AS value,
+                     CASE WHEN used_pct >= {ipb_crit} THEN 'high' ELSE 'medium' END AS severity
+              FROM ipblock_x WHERE used_pct >= {ipb_warn}""",
+          f"VPCs, public subnets and NAT addresses come out of this block; at {ipb_warn} % used new VPCs or load balancers may soon fail to get addresses.",
+          "Add a CIDR to the block, or free addresses that are no longer needed.",
           ),
     ]
     return rules

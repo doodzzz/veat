@@ -67,6 +67,9 @@ export interface ProjectStats {
   datastores?: number;
   high_findings?: number;
   vcf_blockers?: number;
+  /** vSphere Supervisors and NSX VPCs (VEAT Collector 1.3+ exports only). */
+  supervisors?: number;
+  vpcs?: number;
   refpack?: string;
   target_version?: string;
   analysis_seconds?: number;

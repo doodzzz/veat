@@ -168,6 +168,9 @@ export function ProjectShell() {
                 <div className="nav-section">Explore</div>
                 <Item to={`${base}/topology`} icon="topology">Topology</Item>
                 <Item to={`${base}/inventory`} icon="table">Inventory</Item>
+                {Boolean(project.stats.supervisors || project.stats.vpcs) && (
+                  <Item to={`${base}/supervisors`} icon="namespace">Supervisors & VPCs</Item>
+                )}
                 <div className="nav-section">Analyse</div>
                 <Item to={`${base}/capacity`} icon="gauge">Capacity</Item>
                 <Item to={`${base}/compatibility`} icon="chip">Compatibility</Item>

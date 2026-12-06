@@ -70,6 +70,10 @@ function OverviewBody() {
           <Tile label="Physical memory" value={gib(t.memory_gib)} foot={`${ratio(t.mem_ratio)} vRAM : RAM`} />
           <Tile label="CPU / memory in use" value={pct(t.cpu_used_pct)} unit={`/ ${pct(t.mem_used_pct)}`} foot="At export time" />
           <Tile label="Datastore capacity" value={tib(t.ds_capacity_tib)} foot={`${pct(t.ds_used_pct)} used · ${int(t.datastores)} datastores`} />
+          {Boolean(project.stats.supervisors || project.stats.vpcs) && (
+            <Tile label="vSphere Supervisors" value={int(project.stats.supervisors ?? 0)}
+              foot={<Link to={`${base}/supervisors`}>{int(project.stats.vpcs ?? 0)} NSX VPCs · details</Link>} />
+          )}
         </div>
 
         <div className="grid g3">

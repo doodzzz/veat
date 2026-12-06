@@ -23,6 +23,7 @@ const ClusterRoles = lazy(() => import("./pages/ClusterRoles"));
 const Networking = lazy(() => import("./pages/Networking"));
 const Vcd = lazy(() => import("./pages/Vcd"));
 const VcdTenant = lazy(() => import("./pages/Vcd").then((m) => ({ default: m.VcdTenant })));
+const Supervisors = lazy(() => import("./pages/Supervisors"));
 const Report = lazy(() => import("./pages/Report"));
 const ProjectSettings = lazy(() => import("./pages/ProjectSettings"));
 const System = lazy(() => import("./pages/System"));
@@ -77,6 +78,7 @@ export function App() {
             <Route path="networking" element={<Networking />} />
             <Route path="vcd" element={<Vcd />} />
             <Route path="vcd/tenant/:name" element={<VcdTenant />} />
+            <Route path="supervisors" element={<Supervisors />} />
             <Route path="roles" element={<ClusterRoles />} />
             <Route path="sizing" element={<Sizing />} />
             <Route path="report" element={<Report />} />

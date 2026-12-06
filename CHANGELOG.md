@@ -1,5 +1,60 @@
 # Changelog
 
+## 1.6.0
+
+**vSphere Supervisors and NSX VPCs (VEAT Collector 1.3 exports)**
+
+* VEAT Collector 1.3 adds eleven sheets read from vCenter's vSphere Automation API: vSupervisor, vSupervisorNet,
+  vSupervisorService, vNamespace, vVMClass, vZone, vNSXProject, vVPC, vVPCSubnet, vVPCProfile and vIPBlock. VEAT
+  imports them from workbooks and from ZIPs of CSV files. RVTools exports do not have them and are not reported as
+  incomplete for it.
+* **Explore › Supervisors & VPCs** (shown when an export carries the sheets):
+  * Supervisors with their clusters or zones, state, Kubernetes version and the versions vCenter offers, control
+    plane size, networking (VDS, NSX segments or NSX VPC), load balancer, control plane and workload addresses and
+    usage. Click one for the full detail: API endpoint, DNS names, Service, Pod, ingress and egress CIDRs, NSX
+    project and tier-0, storage policy, content libraries, its networks, namespaces and services.
+  * Workload networks, vSphere Namespaces (usage against their limits, namespaces without limits, errors),
+    Supervisor Services (installed and desired versions), VM classes, vSphere Zones, NSX projects, VPCs, subnets and
+    connectivity profiles, NSX IP blocks with their usage, and every IPv4 range the Supervisors and VPCs use.
+  * Banners for a Supervisor whose Kubernetes version is outside what the chosen 9.1.x vCenter supports, HAProxy
+    load balancers and classic NSX segment networking. CSV on every table.
+* **Health findings**: 11 new rules (105 in total). The Supervisor is not running; its Kubernetes is not ready; it
+  sits behind HAProxy (deprecated in VCF 9.0, KB 420255); it runs on classic NSX segments (the vSphere Client in 9.1
+  no longer deploys those); a Kubernetes update is waiting; a vSphere Namespace is in error or has no resource limits;
+  a Supervisor Service is not at its desired version; an NSX IP block is 80% (95%: high) used.
+* **VCF 9.1 readiness** (48 automated checks): the Supervisor checks above, plus the Kubernetes window of the chosen
+  release. vCenter 9.1.0 supports Supervisor Kubernetes 1.30 to 1.32 and 9.1.1 supports 1.32 to 1.34. A Supervisor
+  below the window must be upgraded before vCenter (remediate). One above it cannot be downgraded, so that release is
+  blocked. Supervisor findings count against the clusters the Supervisor runs on. Three manual checks appear when a
+  Supervisor is present: the vLCM database check of KB 455737, ClusterClass 3.6.0 before the Supervisor upgrade, and the
+  upgrade order (KB 443649).
+* **Import & convergence**: Supervisors running and ready, on a supported load balancer and on a Kubernetes version
+  the 9.1 vCenter supports. A Supervisor does not stop convergence or import (both list Supervisor clusters as
+  supported); these are review items.
+* **Networking**: the Supervisor and VPC ranges appear under IP ranges (a new *Supervisors & VPCs* filter) and are
+  checked against each other, the VM subnets, the VLAN ranges and the VMkernel subnets and addresses. Conflicts: ranges
+  of one Supervisor that overlap each other, two Supervisors of the same vCenter sharing a routed, workload or control
+  plane range (a warning across vCenters), a control plane address on a VMkernel adapter, an IP block 95% used.
+  Warnings: a routed range (ingress, egress, load balancer VIPs, external IP block) inside a subnet in use, a Service
+  CIDR on a VMkernel subnet, an IP block 80% used. An internal range (Pod or Service CIDR, VPC private CIDR) over a
+  subnet in use, or a workload network on a VMkernel subnet, is reported as information.
+* **Sizing and convergence**: the Supervisor control plane size now defaults to *as found*, the size of the
+  Supervisor already running on the management cluster; when there is none, the reference default (Small) applies.
+  Convergence uses the Supervisor on each vCenter's own management cluster.
+* **Topology and cluster pages**: a Supervisor label on each cluster that runs one (Kubernetes version, warning
+  shape when it is not healthy), linking to the new page. The overview shows a Supervisors tile.
+* **Reports**: a Supervisor slide in the presentation (when present), Supervisors, vSphere Namespaces, Supervisor
+  Services, NSX VPCs and NSX IP blocks sheets in the workbook, and ten more CSV files in the bundle.
+* The manual checklist links each item to its reference.
+* Reference data 2026.12.1: Supervisor release notes, KB 420255, 428824, 443649, 455737, the VCF Upgrade Planner
+  and the Kubernetes window per 9.1.x release.
+* `scripts/gen_rvtools.py --collector` and `--vpc` write VEAT Collector 1.3 demo exports;
+  `examples/demo-veat-collector-1500vms.xlsx` is one.
+
+**Upgrade**: `sudo ./install.sh --upgrade` from the new folder (`--offline` without internet). Projects are
+re-analysed the first time they are opened. Earlier releases skipped the Supervisor sheets: re-import a VEAT
+Collector 1.3 export to see its Supervisors and VPCs.
+
 ## 1.5.0
 
 **New look: VMware Cloud Foundation Operations (Clarity)**

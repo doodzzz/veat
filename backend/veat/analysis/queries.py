@@ -9,7 +9,7 @@ from typing import Any
 import duckdb
 
 from ..store import one, rows
-from . import refdata
+from . import refdata, supervisor
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -29,7 +29,11 @@ _CLUSTER_FROM = ("FROM cluster_x c LEFT JOIN cluster_readiness r ON r.source_id 
 
 
 def clusters(cur: Cur) -> list[dict]:
-    return rows(cur, f"SELECT {_CLUSTER_COLS} {_CLUSTER_FROM} ORDER BY c.standalone, c.datacenter, c.cluster")
+    out = rows(cur, f"SELECT {_CLUSTER_COLS} {_CLUSTER_FROM} ORDER BY c.standalone, c.datacenter, c.cluster")
+    sv = supervisor.cluster_map(cur)
+    for c in out:
+        c["supervisors"] = sv.get((c["source_id"], c["cluster"]), [])
+    return out
 
 
 def _dist(cur: Cur, sql: str) -> list[dict]:
@@ -131,6 +135,7 @@ def cluster_detail(cur: Cur, source_id: int, cluster: str) -> dict[str, Any] | N
     head = one(cur, f"SELECT {_CLUSTER_COLS} {_CLUSTER_FROM} WHERE c.source_id = ? AND c.cluster = ?", p)
     if not head:
         return None
+    head["supervisors"] = supervisor.cluster_map(cur).get((source_id, cluster), [])
     return {
         "cluster": head,
         "hosts": rows(cur, """
@@ -157,7 +162,9 @@ def cluster_detail(cur: Cur, source_id: int, cluster: str) -> dict[str, Any] | N
             WHERE h.source_id = $1 AND h.cluster = $2 GROUP BY v.switch ORDER BY 1, 2""", p),
         "findings": rows(cur, """
             SELECT rule_id, title, severity, readiness, count(*) AS n, min(severity_rank) AS severity_rank
-            FROM finding_v WHERE source_id = ? AND cluster = ? GROUP BY ALL ORDER BY severity_rank, n DESC LIMIT 40""", p),
+            FROM finding_v WHERE source_id = ? AND (cluster = ? OR (object_type = 'supervisor' AND object IN
+                 (SELECT supervisor FROM sv_cluster WHERE source_id = $1 AND cluster = $2)))
+            GROUP BY ALL ORDER BY severity_rank, n DESC LIMIT 40""", p),
         "vm_summary": one(cur, """
             SELECT count(*) FILTER (WHERE NOT template) AS vms, count(*) FILTER (WHERE is_on) AS vms_on,
                    coalesce(sum(cpus) FILTER (WHERE is_on), 0) AS vcpus, round(coalesce(sum(memory_mib) FILTER (WHERE is_on), 0) / 1024) AS vram_gib,
@@ -361,6 +368,7 @@ def readiness(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
             steps.append(release["label"])
         c["path"] = steps
     state = {r["item_id"]: r for r in rows(cur, "SELECT item_id, status, note FROM checklist_state")}
+    has_sv = supervisor.present(cur)
     return {
         "release": release, "releases": vcf["releases"],
         "requirements": {k: vcf[k] for k in ("min_source_esx", "min_nsx", "min_aria_operations", "min_boot_device_gb",
@@ -379,9 +387,16 @@ def readiness(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
             FROM rule r LEFT JOIN finding f ON f.rule_id = r.id
             WHERE list_contains(r.tracks, 'vcf') GROUP BY ALL
             ORDER BY (n = 0), readiness_rank, n DESC"""),
-        "checklist": [{**item, "status": state.get(item["id"], {}).get("status", "open"),
-                       "note": state.get(item["id"], {}).get("note", "")} for item in vcf["checklist"]],
+        "checklist": [{**item, "reference": pack.get("sources", {}).get(item.get("ref") or "") or item.get("reference"),
+                       "status": state.get(item["id"], {}).get("status", "open"),
+                       "note": state.get(item["id"], {}).get("note", "")}
+                      for item in vcf["checklist"] if _applies(item, has_sv)],
     }
+
+
+def _applies(item: dict[str, Any], has_supervisor: bool) -> bool:
+    """Checklist items can be conditional: ``requires: supervisor`` only when the project has Supervisor data."""
+    return item.get("requires") != "supervisor" or has_supervisor
 
 
 def findings_summary(cur: Cur, track: str) -> dict[str, Any]:

@@ -23,6 +23,7 @@
 | `veat/analysis/mgmt.py` | VCF 9.1 management sizing: requirement from the reference pack, per-cluster facts, the alongside / dedicated checks, detected VMware components |
 | `veat/analysis/roles.py` | Cluster roles (`cluster_tag`, keyed by vCenter + cluster name so it survives re-imports) and suggestions from detected appliances |
 | `veat/analysis/network.py` | Port groups (`pg_x`), VM adapters (`nic_x`), VM addresses (`vm_ip`), VMkernel adapters (`vmk_x`); VLAN, port group, IP range and VMkernel read models and the conflict checks |
+| `veat/analysis/supervisor.py` | vSphere Supervisors and NSX VPCs (VEAT Collector 1.3 sheets): `sv_x`, `sv_cluster`, `sv_ns_x`, `sv_svc_x`, `ipblock_x`; the Kubernetes window per 9.1.x release, every Supervisor and VPC IPv4 range with its reach (internal, routed, workload, control plane), the size of the Supervisor on a cluster for sizing, and the Supervisors & VPCs read model |
 | `veat/analysis/vcd.py` | VMware Cloud Director tenants: `vcd_vm` parsed from resource pool and folder names; tenant grouping (by settings) at query time |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
@@ -50,9 +51,9 @@ RVTools .xlsx ──calamine──> rows ──csv──> DuckDB read_csv (all V
                                               │  derive.py (joins + reference pack lookups)
                                               ▼
               vm_x, host_x, cluster_x, datastore_x, ds_host, dvs_host, src_x
-                                              │  network.py, vcd.py
+                                              │  network.py, vcd.py, supervisor.py
                                               ▼
-              pg_x, nic_x, vm_ip, vmk_x, vcd_vm
+              pg_x, nic_x, vm_ip, vmk_x, vcd_vm, sv_x, sv_cluster, sv_ns_x, sv_svc_x, ipblock_x
                                               │  rules.py (one INSERT … SELECT per rule)
                                               ▼
               finding, rule ──> finding_v ──> readiness_hit, host_readiness, cluster_readiness
@@ -105,6 +106,13 @@ half-analysed project. A failed import rolls back completely.
   datacenters as a warning), a subnet on several access VLANs in one datacenter, an address whose subnet is
   the main subnet of a different VLAN's port group (one or two addresses only), link-local addresses, VMkernel
   MTU above the switch MTU, and MTU / gateway / subnet / DHCP differences within a VMkernel network.
+- **Supervisor and VPC ranges** (VEAT Collector exports) carry a reach. *Internal* ranges (Service and Pod CIDRs,
+  VPC private CIDRs, private transit gateway blocks) live behind NSX or the Supervisor; *routed* ranges (ingress,
+  egress, load balancer VIPs, external IP blocks) are reachable from the physical network; *workload* and *control
+  plane* ranges are port groups the Supervisor and its VMs sit on. Routed ranges are checked against the VM subnets
+  and VLAN ranges; internal ranges only report overlaps as information (a warning when a Service CIDR covers a
+  VMkernel subnet); workload and control plane ranges are only checked against VMkernel subnets and addresses, since
+  VMs on them are expected.
 
 ### VMware Cloud Director details
 
@@ -116,6 +124,17 @@ half-analysed project. A failed import rolls back completely.
 - **Tenant grouping:** *auto* (organisation, else Org VDC), *vdc*, or *prefix* (first capture group of a regular
   expression on the Org VDC name; validated in Python and RE2; Org VDCs that do not match stay their own
   tenant and are counted).
+
+### vSphere Supervisor details
+
+- The Supervisor sheets are `collector_only`: missing from RVTools exports without being reported. Each row keeps
+  the vCenter name and UUID of the export.
+- A Supervisor runs on one cluster, or on several when it is zonal; `sv_cluster` unnests that list so findings on a
+  Supervisor roll up into each of its clusters' readiness verdicts.
+- The Kubernetes window depends on the target release in the project settings (`vcf.supervisor.k8s_by_release`),
+  so changing the 9.1.x release re-evaluates `SV-K8S-BELOW` (remediate) and `SV-K8S-ABOVE` (blocker).
+- Sizing and convergence take the control plane size *as found* (`supervisor_size=detected`, the default): the
+  largest Supervisor on the chosen management cluster, else the pack's default size.
 
 ### Import and convergence details
 

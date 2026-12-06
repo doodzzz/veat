@@ -125,12 +125,18 @@ function PortGroups({ rows, multiVc }: { rows: Row[]; multiVc: boolean }) {
   );
 }
 
+const SV_KINDS = new Set(["Supervisor", "VPC", "IP block"]);
+const REACH: Record<string, string> = { internal: "internal", routed: "routed", workload: "workload network", control: "control plane" };
+
 function Ranges({ rows, prefix }: { rows: Row[]; prefix: number }) {
-  const [kind, setKind] = useState<"all" | "VMs" | "VMkernel">("all");
-  const shown = rows.filter((r) => kind === "all" || r.kind === kind);
+  const hasSv = rows.some((r) => SV_KINDS.has(r.kind));
+  const [kind, setKind] = useState<"all" | "VMs" | "VMkernel" | "sv">("all");
+  const shown = rows.filter((r) => kind === "all" || (kind === "sv" ? SV_KINDS.has(r.kind) : r.kind === kind));
+  const seen = (r: Row) => (r.kind === "VMs" ? <>VMs <span className="muted" title="Inferred from the VM addresses">/{prefix}</span></>
+    : SV_KINDS.has(r.kind) ? <span title={`${r.detail} (${REACH[r.role] ?? r.role})`}>{r.kind} <b>{r.owner}</b></span> : "VMkernel");
   const cols: Col[] = [
     { key: "subnet", label: "Subnet", value: (r) => r.net_int, csv: (r) => r.subnet, render: (r) => <b className="mono">{r.subnet}</b> },
-    { key: "kind", label: "Seen on", className: "nowrap", render: (r) => (r.kind === "VMs" ? <>VMs <span className="muted" title="Inferred from the VM addresses">/{prefix}</span></> : "VMkernel") },
+    { key: "kind", label: "Seen on", className: "nowrap", csv: (r) => (r.owner ? `${r.kind} ${r.owner}` : r.kind), render: seen },
     { key: "scope", label: "Scope", render: (r) => (r.scope === "public" ? <Badge status="review" text="Public" /> : <span className="sub">{r.scope.charAt(0).toUpperCase() + r.scope.slice(1)}</span>) },
     { key: "ips", label: "Addresses used", num: true, render: (r) => int(r.ips) },
     { key: "used_pct", label: "Of usable", num: true, render: (r) => <span title={`${int(r.ips)} of ${int(r.usable)} usable addresses`}>{pct(r.used_pct)}</span> },
@@ -138,18 +144,25 @@ function Ranges({ rows, prefix }: { rows: Row[]; prefix: number }) {
     { key: "vlans", label: "VLANs", className: "",
       render: (r) => ((r.vlan_ids ?? []).length > 1 ? <Badge status="review" text={(r.vlans ?? []).join(", ")} /> : list(r.vlans, 4)) },
     { key: "port_groups", label: "Port groups", className: "", render: (r) => list(r.port_groups, 3) },
-    { key: "vms", label: "VMs / hosts", num: true, value: (r) => r.vms ?? r.hosts, render: (r) => (r.kind === "VMs" ? int(r.vms) : `${int(r.hosts)} hosts`) },
+    { key: "vms", label: "VMs / hosts", num: true, value: (r) => r.vms ?? r.hosts,
+      render: (r) => (r.kind === "VMs" ? int(r.vms) : r.kind === "VMkernel" ? `${int(r.hosts)} hosts` : "–") },
     { key: "gateways", label: "Gateway", className: "mono", render: (r) => list(r.gateways, 2) },
-    { key: "traffic", label: "Traffic", render: (r) => list(r.traffic, 3) },
+    { key: "traffic", label: "Traffic", render: (r) => (SV_KINDS.has(r.kind)
+      ? <div className="list-cell">{r.detail}{r.role === "internal" || r.role === "routed" ? <span className="muted"> · {r.role}</span> : null}</div>
+      : list(r.traffic, 3)),
+      csv: (r) => (SV_KINDS.has(r.kind) ? `${r.detail} (${REACH[r.role] ?? r.role})` : (r.traffic ?? []).join("; ")) },
     { key: "datacenters", label: "Datacenters", className: "", render: (r) => list(r.datacenters, 3) },
     { key: "clusters", label: "Clusters", className: "", render: (r) => list(r.clusters, 3) },
   ];
+  const options: { key: "all" | "VMs" | "VMkernel" | "sv"; label: string }[] = [
+    { key: "all", label: "All" }, { key: "VMs", label: "VMs" }, { key: "VMkernel", label: "VMkernel" },
+    ...(hasSv ? [{ key: "sv" as const, label: "Supervisors & VPCs" }] : []),
+  ];
   return (
     <Card title="IP ranges in use" flush
-      hint={`VM subnets are inferred from the addresses VMware Tools reports, at /${prefix} (RVTools has no VM netmask: change the prefix above to match your addressing plan). VMkernel subnets use the configured mask.`}>
-      <DataTable rows={shown} cols={cols} rowKey={(r) => `${r.kind}|${r.subnet}`} csv={`network-ip-ranges-${prefix}`} search maxHeight="calc(100vh - 400px)"
-        toolbar={<Segmented label="Seen on" value={kind} onChange={setKind}
-          options={[{ key: "all", label: "All" }, { key: "VMs", label: "VMs" }, { key: "VMkernel", label: "VMkernel" }]} />} />
+      hint={`VM subnets are inferred from the addresses VMware Tools reports, at /${prefix} (RVTools has no VM netmask: change the prefix above to match your addressing plan). VMkernel subnets use the configured mask.${hasSv ? " Supervisor and VPC ranges are as vCenter reports them." : ""}`}>
+      <DataTable rows={shown} cols={cols} rowKey={(r, i) => `${r.kind}|${r.owner ?? ""}|${r.detail ?? ""}|${r.subnet}|${i}`} csv={`network-ip-ranges-${prefix}`} search maxHeight="calc(100vh - 400px)"
+        toolbar={<Segmented label="Seen on" value={kind} onChange={setKind} options={options} />} />
     </Card>
   );
 }
@@ -219,7 +232,7 @@ function Conflicts({ rows }: { rows: Row[] }) {
   const n = (s: string) => rows.filter((c) => c.severity === s).length;
   return (
     <Card title="Overlaps and conflicts" flush
-      hint="Duplicate addresses, subnets on several VLANs, addresses in another VLAN's range, link-local addresses, port groups whose VLAN differs between hosts, and VMkernel MTU, gateway and subnet mismatches.">
+      hint="Duplicate addresses, subnets on several VLANs, addresses in another VLAN's range, link-local addresses, port groups whose VLAN differs between hosts, VMkernel MTU, gateway and subnet mismatches, and Supervisor or VPC ranges that overlap each other or the networks in use.">
       <DataTable rows={shown} cols={cols} rowKey={(c, i) => `${c.kind}|${c.object}|${i}`} csv="network-conflicts" search maxHeight="calc(100vh - 400px)"
         initialSort={{ key: "severity", dir: "asc" }} empty="No conflicts found."
         toolbar={<Segmented label="Severity" value={sev} onChange={setSev} options={[
@@ -249,7 +262,7 @@ function NetworkingBody() {
     return {
       vlans: data.vlans.filter((r) => match(r, [r.vlan_id, r.port_groups, r.switches, r.clusters, r.subnets])),
       port_groups: data.port_groups.filter((r) => match(r, [r.port_group, r.switch, r.vlan_label, r.clusters, r.subnets])),
-      subnets: data.subnets.filter((r) => match(r, [r.subnet, r.vlans, r.port_groups, r.clusters, r.gateways, r.traffic])),
+      subnets: data.subnets.filter((r) => match(r, [r.subnet, r.vlans, r.port_groups, r.clusters, r.gateways, r.traffic, r.owner])),
       vmkernel: {
         networks: data.vmkernel.networks.filter((r) => match(r, [r.cluster, r.port_group, r.traffic, r.subnets, r.gateways, r.switch])),
         adapters: data.vmkernel.adapters.filter((r) => match(r, [r.host, r.cluster, r.port_group, r.ip, r.network, r.traffic])),
@@ -269,7 +282,7 @@ function NetworkingBody() {
   return (
     <div className="page">
       <PageHead title="Networking"
-        sub="VLANs, port groups, IP ranges and VMkernel networks in use, from the vNetwork, dvPort, vPort and vSC_VMK tabs, with the overlaps and conflicts between them.">
+        sub="VLANs, port groups, IP ranges and VMkernel networks in use, from the vNetwork, dvPort, vPort and vSC_VMK tabs (and the Supervisor and VPC tabs of VEAT Collector exports), with the overlaps and conflicts between them.">
         {isFetching && <Spinner />}
       </PageHead>
       <div className="stack">
@@ -277,13 +290,14 @@ function NetworkingBody() {
           <Tile label="VLANs in use" value={int(s.vlans_in_use)}
             foot={`${s.vlans_in_use !== s.vlans ? `${int(s.vlans)} configured · ` : ""}${int(data.vlans.length)} across datacenters`} />
           <Tile label="Port groups" value={int(s.port_groups)} foot={`${int(s.port_groups_unused)} unused · ${int(s.trunks)} trunk · ${int(s.no_vlan)} without VLAN`} />
-          <Tile label="IP ranges" value={int(s.subnets + s.vmk_subnets)} foot={`${int(s.subnets)} VM subnets at /${data.prefix} · ${int(s.vmk_subnets)} VMkernel`} />
+          <Tile label="IP ranges" value={int(s.subnets + s.vmk_subnets + (s.sv_ranges ?? 0))}
+            foot={`${int(s.subnets)} VM subnets at /${data.prefix} · ${int(s.vmk_subnets)} VMkernel${s.sv_ranges ? ` · ${int(s.sv_ranges)} Supervisor/VPC` : ""}`} />
           <Tile label="IP addresses" value={int(s.ips)} foot={`on ${int(s.vms_with_ip)} VMs · ${int(s.vmks)} VMkernel adapters`} />
           <Tile label="Conflicts" value={int(s.conflict)} foot={`${int(s.warning)} warnings · ${int(s.info)} info`} />
         </div>
         {s.conflict > 0 && tab !== "conflicts" && (
           <Banner kind="crit">
-            {int(s.conflict)} network conflict{s.conflict !== 1 ? "s" : ""} (duplicate addresses or MTU mismatches).{" "}
+            {int(s.conflict)} network conflict{s.conflict !== 1 ? "s" : ""} (duplicate addresses, MTU mismatches or overlapping Supervisor ranges).{" "}
             <a href="#" onClick={(e) => { e.preventDefault(); setTab("conflicts"); }}>Review them</a>.
           </Banner>
         )}

@@ -76,3 +76,40 @@ def project(client, export) -> str:
         r = client.post(f"/api/projects/{pid}/imports", files={"file": (export.name, fh)})
     assert r.status_code == 200, r.text
     return pid
+
+
+# ---- VEAT Collector exports with Supervisor and VPC sheets ---------------------------------------------------------
+
+def _analyse(path: Path) -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect()
+    con.execute("BEGIN")
+    importer.import_file(con, path, path.name)
+    engine.analyze(con, {})
+    con.execute("COMMIT")
+    return con
+
+
+@pytest.fixture(scope="session")
+def collector_export(tmp_path_factory) -> Path:
+    """vCenter 8.0 U3: two Supervisors (NSX segments + VDS behind HAProxy), no VPCs."""
+    path = tmp_path_factory.mktemp("vc") / "VEAT-Collector_export_all_2026-12-06_10.00.00.xlsx"
+    gen_rvtools.build(str(path), n_vms=300, seed=7, vcenter="vcsa01.corp.example", collector=True)
+    return path
+
+
+@pytest.fixture(scope="session")
+def vpc_export(tmp_path_factory) -> Path:
+    """vCenter 9.0: a Supervisor on NSX VPC networking with projects, VPCs, subnets, a profile and IP blocks."""
+    path = tmp_path_factory.mktemp("vpc") / "VEAT-Collector_export_all_2026-12-06_11.00.00.xlsx"
+    gen_rvtools.build(str(path), n_vms=300, seed=8, vcenter="vcsa09.corp.example", vpc=True)
+    return path
+
+
+@pytest.fixture(scope="session")
+def sv_db(collector_export):
+    return _analyse(collector_export)
+
+
+@pytest.fixture(scope="session")
+def vpc_db(vpc_export):
+    return _analyse(vpc_export)

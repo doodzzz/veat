@@ -24,7 +24,7 @@ from typing import Any
 import duckdb
 
 from ..store import rows
-from . import mgmt, refdata
+from . import mgmt, refdata, supervisor
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -173,7 +173,7 @@ def _verdict(path: str, checks: list[dict[str, Any]], manual: list[dict[str, Any
             "fails": fails, "warnings": warns, "manual_open": len(open_)}
 
 
-def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_size: str | None = None) -> dict[str, Any]:
+def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_size: str | None = "detected") -> dict[str, Any]:
     pack = refdata.load()
     ci = refdata.converge_import()
     vcf = pack["vcf"]
@@ -185,7 +185,11 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
     min_vc_build = ci["min_vcenter_build"]
     min_esx = {p: _ver_num(ci["min_esx"][p]) for p in PATHS}
     min_vds = _ver_num(ci["min_vds"])
-    req = mgmt.requirement({"model": model, "supervisor_size": supervisor_size})
+    sv_size, sv_detected = supervisor.resolve_size(cur, supervisor_size, supervisor.management_clusters(cur))
+    req = mgmt.requirement({"model": model, "supervisor_size": sv_size})
+    sv_rules = refdata.supervisor_rules()
+    window = supervisor.k8s_window(release["id"])
+    sv_by = supervisor.by_source(cur)
     ha = bool(req["model"]["ha"])
     rules = mgmt._rules({}, s)
     facts_by_cluster = {(f["source_id"], f["cluster"]): f for f in mgmt.cluster_facts(cur, [])}
@@ -426,7 +430,48 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
             remediation="Check the NSX version (4.2.1+) and lower-case NSX FQDNs; upgrading vCenter to 9.1 first gives the newest NSX.",
             ref="https://williamlam.com/2026/08/vcf-9-1-understanding-vcf-converge-import-scenarios-for-vcenter-server-without-nsx.html"))
         sup = [a["vm"] for a in apps if a["vmw_id"] == "supervisor"]
-        if sup:
+        svs = sv_by.get(sid, [])
+        if svs:      # VEAT Collector export: the Supervisors themselves, not just their control plane VMs
+            def one(x: dict[str, Any]) -> str:
+                return (f"{x['supervisor']} ({', '.join(x['cluster_list'] or []) or '?'}; {x['networking'] or '?'}"
+                        + (f", {x['lb']}" if x["lb"] and x["lb"] != "NSX" else "") + f"; Kubernetes {supervisor.minor_label(x['k8s_minor'])})")
+            checks.append(_check("supervisor", "vSphere Supervisor", "Supervisor", "info", "info",
+                                 f"{len(svs)} Supervisor(s): clusters with vSphere Supervisor (and Avi Load Balancer) are supported for convergence",
+                                 detail_import=f"{len(svs)} Supervisor(s): clusters with vSphere Supervisor (and Avi Load Balancer) are supported for import",
+                                 objects=[one(x) for x in svs], ref=ci["sources"]["converge"]))
+            bad = [x for x in svs if (x["config_status"] and x["config_status"] != "RUNNING") or (x["k8s_status"] and x["k8s_status"] != "READY")]
+            checks.append(_check(
+                "supervisor_health", "Supervisors running and ready", "Supervisor", "warn" if bad else "pass", "warn" if bad else "pass",
+                f"{len(bad)} Supervisor(s) not running or not ready: fix them before moving the vCenter" if bad
+                else "Every Supervisor is running and its Kubernetes control plane is ready",
+                objects=[f"{x['supervisor']}: {x['config_status'] or '?'} / {x['k8s_status'] or '?'}" for x in bad],
+                remediation="Resolve the conditions in Supervisor Management (see Explore › Supervisors & VPCs)."))
+            hap = [x for x in svs if x["lb"] == "HAProxy"]
+            if hap:
+                checks.append(_check(
+                    "supervisor_lb", "Supervisor load balancer", "Supervisor", "warn", "warn",
+                    f"{len(hap)} Supervisor(s) behind HAProxy: {sv_rules.get('haproxy') or 'deprecated in VCF 9.0'}",
+                    objects=[x["supervisor"] for x in hap],
+                    remediation="Plan to redeploy these Supervisors with Avi, NSX (VPC) or the Foundation Load Balancer.",
+                    ref=refdata.load().get("sources", {}).get("kb420255")))
+            if window:
+                out = [x for x in svs if x["k8s_minor"] and not window[0] <= x["k8s_minor"] <= window[1]]
+                text = f"{supervisor.minor_label(window[0])}–{supervisor.minor_label(window[1])}"
+                checks.append(_check(
+                    "supervisor_k8s", "Supervisor Kubernetes for the vCenter upgrade", "Supervisor", "warn" if out else "pass",
+                    "warn" if out else "pass",
+                    (f"{len(out)} Supervisor(s) outside Kubernetes {text}, the window of vCenter {release['id']}: not needed to converge, "
+                     "but the later vCenter upgrade is blocked until the Supervisor is upgraded (KB 428824)") if out
+                    else f"Every Supervisor is within Kubernetes {text}, the window of vCenter {release['id']}",
+                    detail_import=(f"{len(out)} Supervisor(s) outside Kubernetes {text}, the window of vCenter {release['id']}: not needed to import, "
+                                   "but the later vCenter upgrade is blocked until the Supervisor is upgraded (KB 428824)") if out else None,
+                    objects=[f"{x['supervisor']} (Kubernetes {supervisor.minor_label(x['k8s_minor'])})" for x in out],
+                    remediation="Upgrade the Supervisors one Kubernetes minor version at a time (VKS Upgrade Planner).",
+                    ref=refdata.load().get("sources", {}).get("supervisor91rn")))
+            for x in svs:
+                if x in bad or x in hap:
+                    warn_clusters.update(x["cluster_list"] or [])
+        elif sup:
             checks.append(_check("supervisor", "vSphere Supervisor", "Compute", "info", "info",
                                  f"{len(sup)} Supervisor control plane VM(s): clusters with vSphere Supervisor (and Avi) are supported",
                                  objects=sup, ref=ci["sources"]["converge"]))
@@ -458,6 +503,10 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
         mgmt_cl = (tagged[0] if tagged else host_cl or (max(cls, key=lambda c: c["hosts"]) if cls else None))
         why_cl = ("tagged Management" if tagged else "runs the vCenter VM" if host_cl else "largest cluster") if mgmt_cl else None
         mgmt_eval = None
+        # 'detected': the Supervisor already running on this vCenter's management cluster sets the size it needs
+        vc_size, vc_sv = (supervisor.resolve_size(cur, supervisor_size, [(sid, mgmt_cl["cluster"])]) if mgmt_cl
+                          else (sv_size, None))
+        vc_req = req if vc_size == sv_size else mgmt.requirement({"model": model, "supervisor_size": vc_size})
         if mgmt_cl:
             mins = ci["mgmt_min_hosts"]
             need = mins["ha"] if ha else (mins["simple_vsan"] if mgmt_cl["has_vsan"] else mins["simple_external"])
@@ -470,13 +519,13 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
                 ref=ci["sources"]["converge"]))
             fx = facts_by_cluster.get((sid, mgmt_cl["cluster"]))
             if fx:
-                ev = mgmt.evaluate(fx, req, rules, dedicated=False)
+                ev = mgmt.evaluate(fx, vc_req, rules, dedicated=False)
                 stc = {"fits": "pass", "fits_with_warnings": "warn", "does_not_fit": "fail"}[ev["verdict"]]
                 mgmt_eval = {"cluster": mgmt_cl["cluster"], "why": why_cl, "verdict": ev["verdict"], "limits": ev["limits"],
                              "warnings": ev["warnings"]}
                 checks.append(_check(
                     "mgmt_capacity", "Room for the VCF management components", "Management domain", stc, "na",
-                    f"{req['model']['label']} ({req['total']['vcpu']} vCPU, {req['total']['ram_gb']:,} GB, {req['total']['disk_gb']:,} GB) "
+                    f"{vc_req['model']['label']} ({vc_req['total']['vcpu']} vCPU, {vc_req['total']['ram_gb']:,} GB, {vc_req['total']['disk_gb']:,} GB) "
                     f"alongside today's VMs on {mgmt_cl['cluster']}: "
                     + ({"pass": "fits", "warn": "fits with warnings", "fail": "does not fit"}[stc])
                     + (f" (limited by {', '.join(ev['limits'])})" if ev["limits"] else "")
@@ -514,6 +563,7 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
             "released": released.isoformat() if released else None, "hosts": len(hs), "clusters": len(cls),
             "standalone_hosts": len(alone), "nsx_managers": len(nsx), "edges": len(edges), "recommended": recommended,
             "reason": reason, "converge": conv, "import": imp, "mgmt": mgmt_eval, "checks": checks, "vc_vm": hosting["vm"] if hosting else None,
+            "requirement": vc_req["total"], "supervisor": {"size": vc_size, "detected": vc_sv},
             "vc_vm_location": (vc_names.get(hosting["source_id"]) + " · " + str(hosting["cluster"])) if hosting else None,
         })
         for c in cls:
@@ -531,8 +581,9 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
     return {
         "release": release, "releases": vcf["releases"], "model": req["model"], "requirement": req["total"],
         "models": [{"id": m["id"], "label": m["label"], "ha": m["ha"]} for m in refdata.mgmt_sizing()["models"]],
-        "supervisor_size": supervisor_size or refdata.supervisor_sizing()["default_size"],
-        "supervisor_sizes": ["none", *refdata.supervisor_sizing()["sizes"]],
+        "supervisor_size": sv_size, "supervisor_requested": supervisor_size or "detected",
+        "supervisor_detected": sv_detected or next((v["supervisor"]["detected"] for v in vcenters if v["supervisor"]["detected"]), None),
+        "supervisor_sizes": ["detected", "none", *refdata.supervisor_sizing()["sizes"]],
         "note": ci["note"], "sources": ci["sources"], "min_vcenter": ci["min_vcenter"], "min_esx": ci["min_esx"],
         "vcenters": vcenters, "clusters": cluster_rows, "manual": manual,
         "summary": {

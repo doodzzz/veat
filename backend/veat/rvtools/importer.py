@@ -215,6 +215,6 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
     )
     return ImportResult(
         source_id=source_id, filename=filename, vcenter=vcenter, rvtools_version=meta[1] or "",
-        tabs=counts, missing_tabs=[t.sheet for t in TABS if t.sheet not in counts],
+        tabs=counts, missing_tabs=[t.sheet for t in TABS if t.sheet not in counts and not t.collector_only],
         seconds=round(time.perf_counter() - started, 3),
     )

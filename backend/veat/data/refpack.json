@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "2026.10.3",
-  "released": "2026-10-09",
+  "version": "2026.12.1",
+  "released": "2026-12-06",
   "notes": "Baseline reference pack shipped with VEAT. 'verified' entries were checked against the cited Broadcom source on the release date; 'indicative' entries are best-knowledge and must be confirmed in the Broadcom Compatibility Guide before being used in a design decision.",
   "versions": ["7.0", "8.0", "9.0", "9.1"],
   "sources": {
@@ -19,7 +19,14 @@
     "vcf91psn": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-0-0-release-notes/vcf-91-product-support-notes.html",
     "vsphere90new": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/release-notes/vmware-cloud-foundation-90-release-notes/platform-whats-new/whats-new-vsphere.html",
     "vcf91converge": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/deployment/converging-your-existing-vsphere-infrastructure-to-a-vcf-or-vvf-platform-/supported-scenarios-to-converge-to-vcf.html",
-    "bcg": "https://compatibilityguide.broadcom.com/"
+    "bcg": "https://compatibilityguide.broadcom.com/",
+    "supervisor91rn": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-service-administration-and-development/9-1/release-notes/vmware-vsphere-supervisor-release-notes.html",
+    "kb420255": "https://knowledge.broadcom.com/external/article/420255/support-for-supervisor-networking-with-v.html",
+    "vcfupgradeplanner": "https://vmware.github.io/vcf-upgrade-planner/index.html",
+    "kb428824": "https://knowledge.broadcom.com/external/article/428824/issue-when-upgrading-vcf-from-522-to-902.html",
+    "kb455737": "https://knowledge.broadcom.com/external/article/455737",
+    "kb443649": "https://knowledge.broadcom.com/external/article/443649/supervisor-upgrade-to-vcf-91-is-stalled.html",
+    "svadvisory": "https://blogs.vmware.com/cloud-foundation/2026/10/09/critical-advisory-pre-upgrade-verification-required-for-vsphere-supervisor-and-vks-environments-upgrading-to-vcenter-9-1-0-or-9-1-1/"
   },
   "cpu": [
     {"id": "intel-xeon6", "vendor": "Intel", "family": "Xeon 6 (6900/6700/6500/6300)", "codename": "Granite Rapids / Sierra Forest", "match": "xeon\\(r\\)\\s+6\\d{3}[a-z]*\\b", "status": {"7.0": "not_supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 8.0 U3 or later."},
@@ -449,6 +456,17 @@
         }
       ]
     },
+    "supervisor": {
+      "checked": "2026-12-06",
+      "confidence": "verified",
+      "note": "vSphere Supervisor (VEAT Collector 1.3+ exports). Kubernetes minor versions each target vCenter supports, from the vSphere Supervisor 9.1 release notes: a Supervisor outside the window of the target vCenter blocks the vCenter upgrade (KB 428824). Converge and import list clusters with vSphere Supervisor (and with Avi Load Balancer) as supported.",
+      "k8s_by_release": {"9.1.0": ["1.30", "1.31", "1.32"], "9.1.1": ["1.32", "1.33", "1.34"]},
+      "sources": {"versions": "supervisor91rn", "blocked_upgrade": "kb428824", "haproxy": "kb420255", "haproxy_planner": "vcfupgradeplanner", "converge": "vcf91_converge", "import": "vcf91_import"},
+      "haproxy": "vDS + HAProxy is deprecated in VCF 9.0 (KB 420255) and Broadcom's VCF Upgrade Planner asks to redeploy a Supervisor on HAProxy with a supported load balancer (Avi, NSX or the Foundation Load Balancer) before upgrading to 9.x. Converge and import list Supervisor clusters with Avi as supported.",
+      "nsx_segments": "The vSphere Client in 9.1 no longer deploys a Supervisor on classic NSX segment networking (the API still does); existing ones keep running. New Supervisors use NSX VPC, or VDS networking.",
+      "ipblock_warn_pct": 80,
+      "ipblock_crit_pct": 95
+    },
     "checklist": [
       {"id": "vlcm-images", "area": "Lifecycle", "title": "All clusters are managed with vSphere Lifecycle Manager images", "why": "vLCM baselines and baseline groups are removed in 9.x. Any cluster still on baselines must transition to a single image before the upgrade.", "verify": "vCenter > cluster > Updates. Clusters showing 'Baselines' must be converted with 'Manage with a single image'.", "impact": "blocker"},
       {"id": "boot-device", "area": "Hosts", "title": "ESX boot device is persistent and at least 32 GB (no USB/SD-only boot)", "why": "ESX 9 increased the boot bank to 1 GB and needs 32 GB of system storage. USB/SD boot devices and hosts without a persistent OSDATA partition are deprecated.", "verify": "esxcli storage core device list / vmkfstools -P /vmfs/volumes/OSDATA-*, or the hardware inventory.", "impact": "blocker"},
@@ -461,7 +479,10 @@
       {"id": "removed-features", "area": "Features", "title": "No dependency on features removed in 9.x", "why": "Removed: vLCM baselines, Integrated Windows Authentication, smart card / RSA SecurID auth, NPIV, RoCE v1, Intel Optane PMem, vSphere Trust Authority, VLANCE and VMXNET2 adapters, SIOC/SDRS I/O latency balancing, unencrypted syslog on port 514.", "verify": "Review identity sources, storage policies, VM hardware and syslog targets.", "impact": "blocker"},
       {"id": "deprecated-features", "area": "Features", "title": "Plan for features deprecated in 9.1", "why": "Deprecated: vVols, vSAN OSA hybrid, Host Profiles, Auto Deploy stateless, Enhanced Linked Mode, ESX Agent Manager, host cache, IPFIX on VDS uplink port groups, SHA-1 algorithms.", "verify": "Confirm none are part of the target design, or record the migration plan.", "impact": "review"},
       {"id": "licensing", "area": "Commercial", "title": "VCF subscription covers the licensed core count and vSAN capacity", "why": "VCF is licensed per core with a 16-core minimum per CPU and includes 1 TiB of vSAN per licensed core.", "verify": "Compare the Licensing page in VEAT with the subscription entitlement.", "impact": "remediate"},
-      {"id": "backup", "area": "Operations", "title": "File-based backups of vCenter, NSX and SDDC Manager are current and restorable", "why": "Converge and upgrade workflows are not reversible for the management domain.", "verify": "Check the most recent backup jobs and test a restore.", "impact": "remediate"}
+      {"id": "backup", "area": "Operations", "title": "File-based backups of vCenter, NSX and SDDC Manager are current and restorable", "why": "Converge and upgrade workflows are not reversible for the management domain.", "verify": "Check the most recent backup jobs and test a restore.", "impact": "remediate"},
+      {"id": "sv-vlcm-db", "requires": "supervisor", "area": "Supervisor", "title": "vLCM database checked with KB 455737 before upgrading vCenter to 9.1.0 or 9.1.1", "why": "If the vLCM (VUM) database was ever reset, upgrading vCenter to 9.1.0/9.1.1 can remove the Supervisor control plane VMs and Foundation Load Balancers. Broadcom asks to run the KB 455737 checker (and fix) before the upgrade.", "verify": "Run the KB 455737 validation script on the vCenter appliance; back up vCenter and the Supervisor first.", "impact": "blocker", "ref": "kb455737"},
+      {"id": "sv-clusterclass", "requires": "supervisor", "area": "Supervisor", "title": "VKS clusters use ClusterClass 3.6.0 or later before the Supervisor is upgraded to 9.1", "why": "The vSphere Supervisor 9.1 release notes require every VKS cluster to be on ClusterClass 3.6.0 or later before the upgrade; VKS itself goes to 3.6.0 or later first.", "verify": "kubectl get clusters -A (spec.topology.class) in each vSphere Namespace; VKS version under Supervisor Services.", "impact": "remediate", "ref": "supervisor91rn"},
+      {"id": "sv-upgrade-order", "requires": "supervisor", "area": "Supervisor", "title": "Upgrade order: vCenter, then VKS and the Supervisor, then the ESX hosts", "why": "Upgrading the ESX hosts to 9.1 before the Supervisor upgrade completes can stall it (KB 443649). The Supervisor's Kubernetes version must also be in the window the target vCenter supports.", "verify": "Upgrade plan or VCF Operations lifecycle sequence; VEAT's Supervisor check shows the Kubernetes window.", "impact": "review", "ref": "kb443649"}
     ]
   }
 }

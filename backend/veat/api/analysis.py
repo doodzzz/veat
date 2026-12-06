@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response, StreamingResponse
 
 from .. import auth, store
-from ..analysis import bundle, converge, grid, mgmt, network, queries, report, roles, vcd
+from ..analysis import bundle, converge, grid, mgmt, network, queries, report, roles, supervisor, vcd
 from ..analysis import settings as settings_mod
 from .common import Json, get_project, reader
 
@@ -95,7 +95,7 @@ class SizingIn(BaseModel):
     ha_failures: int | None = Field(default=None, **_f("ha_failures"))
     ds_fill_pct: float | None = Field(default=None, **_f("ds_fill_pct"))
     vsan_overhead: float = Field(default=1.5, **_f("vsan_overhead"))
-    supervisor_size: str = Field(default="small", pattern="^(none|tiny|small|medium|large)$")
+    supervisor_size: str = Field(default="detected", pattern="^(detected|none|tiny|small|medium|large)$")
     replace: list[str] = Field(default_factory=list, max_length=64)
     cluster: ClusterRef | None = None
 
@@ -156,6 +156,13 @@ def networking(pid: str, prefix: int = Query(24, ge=8, le=30)) -> Json:
 
 # --- VMware Cloud Director tenants ----------------------------------------------------------------
 
+@router.get("/supervisors")
+def supervisors(pid: str) -> Json:
+    """vSphere Supervisors, namespaces, services, VM classes, zones, NSX projects, VPCs and IP blocks (VEAT Collector)."""
+    cur, s = reader(pid)
+    return Json(supervisor.overview(cur, s["vcf_release"]))
+
+
 @router.get("/vcd")
 def vcd_overview(pid: str) -> Json:
     cur, s = reader(pid)
@@ -186,7 +193,7 @@ def vcd_vms(pid: str) -> Json:
 
 @router.get("/converge")
 def converge_analysis(pid: str, model: str = Query("ha_small", pattern="^[a-z0-9_]{1,32}$"),
-                      supervisor_size: str = Query("small", pattern="^(none|tiny|small|medium|large)$")) -> Json:
+                      supervisor_size: str = Query("detected", pattern="^(detected|none|tiny|small|medium|large)$")) -> Json:
     """VCF 9.1 import and convergence: every vCenter against both paths."""
     cur, s = reader(pid)
     return Json(converge.analysis(cur, s, model, supervisor_size))

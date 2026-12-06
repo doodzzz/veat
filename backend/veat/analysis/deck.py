@@ -803,6 +803,61 @@ def _vcd(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
               num(x["vms"])] for x in v["vdcs"][:11]], size=10.5, row_h=0.36)
 
 
+def _supervisors(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
+    sv = d.get("supervisors") or {}
+    if not sv.get("present") or not sv.get("supervisors"):
+        return
+    s, sups, win = sv["summary"], sv["supervisors"], sv.get("window")
+    attention = [x for x in sups if x["in_window"] is False or x["lb"] == "HAProxy"
+                 or (x["config_status"] and x["config_status"] != "RUNNING") or (x["k8s_status"] and x["k8s_status"] != "READY")]
+    title = (f"{plural(s['supervisors'], 'vSphere Supervisor')} run {plural(s['namespaces'], 'namespace')}"
+             + (f"; {len(attention)} need{'s' if len(attention) == 1 else ''} work before the 9.1 upgrade" if attention else
+                ", ready for the 9.1 upgrade"))
+    sl = c.slide(title, "Current state · vSphere Supervisors and VPCs",
+                 notes="From the VEAT Collector export (vCenter's vSphere Automation API). Window: the Supervisor Kubernetes versions the "
+                       "target release's vCenter supports; a Supervisor outside it blocks the vCenter upgrade (KB 428824). HAProxy: deprecated "
+                       "in VCF 9.0 (KB 420255).")
+    cards = [(num(s["supervisors"]), "Supervisors", f"{plural(s['clusters'], 'cluster')} · Kubernetes {', '.join(s['kubernetes']) or '–'}",
+              "crit" if s["unhealthy"] else "good"),
+             (num(s["namespaces"]), "vSphere Namespaces", f"{num(s['namespace_errors'])} in error · {num(s['namespaces_without_limits'])} without limits",
+              "warn" if s["namespace_errors"] else None),
+             (num(s["services"]), "Supervisor Services", f"{num(s['services_pending'])} upgrade(s) pending", None),
+             ((num(s["vpcs"]), "NSX VPCs", f"{plural(s['projects'], 'project')} · {plural(s['ip_blocks'], 'IP block')}"
+               + (f", up to {num(s['ip_block_max_pct'])}% used" if s["ip_block_max_pct"] is not None else ""), None)
+              if s["vpcs"] or s["ip_blocks"] else (", ".join(s["networking"]) or "–", "Networking", ", ".join(s["load_balancers"]) or "", None))]
+    for i, (v, cap_, foot, t_) in enumerate(cards):
+        c.stat(sl, LEFT, TOP + i * 1.32, 3.3, 1.2, v, cap_, foot, t_)
+    head = f"Supervisors (vCenter {win['release']} supports Kubernetes {win['lowest']}–{win['highest']})" if win else "Supervisors"
+    c.text(sl, 4.2, TOP, W - RIGHT - 4.2, 0.3, [head], size=13, bold=True, color=INK)
+
+    def state(x: dict[str, Any]) -> dict[str, str]:
+        if x["config_status"] and x["config_status"] != "RUNNING":
+            return {"text": x["config_status"].capitalize(), "tone": "crit"}
+        if x["k8s_status"] and x["k8s_status"] != "READY":
+            return {"text": f"Kubernetes {x['k8s_status'].lower()}", "tone": "serious"}
+        return {"text": "Running", "tone": "good"}
+    y = c.table(sl, 4.2, TOP + 0.4, [("Supervisor", 2.2, "l"), ("Clusters", 1.65, "l"), ("Networking", 1.9, "l"), ("Kubernetes", 1.25, "l"),
+                                     ("State", 1.53, "l")],
+                [[clip(x["supervisor"], 26), clip(", ".join(x["clusters"]), 20),
+                  clip((x["networking"] or "?") + (f" · {x['lb']}" if x["lb"] and x["lb"] != "NSX" else ""), 24),
+                  {"text": supervisor_label(x), "tone": "serious" if x["in_window"] is False else "good" if x["in_window"] else "neutral"},
+                  state(x)] for x in sups[:6]], size=11, row_h=0.4)
+    nss = sorted(sv["namespaces"], key=lambda n: (n["config_status"] != "ERROR", not n["no_limits"], n["namespace"]))
+    room = int((BOTTOM - y - 0.8) / 0.36)
+    if nss and room > 0:
+        c.text(sl, 4.2, y + 0.3, W - RIGHT - 4.2, 0.3, ["vSphere Namespaces"], size=13, bold=True, color=INK)
+        c.table(sl, 4.2, y + 0.7, [("Namespace", 2.2, "l"), ("Supervisor", 1.65, "l"), ("Status", 1.9, "l"), ("Without limit", 2.78, "l")],
+                [[clip(n["namespace"], 26), clip(n["supervisor"], 20),
+                  {"text": "Error" if n["config_status"] == "ERROR" else (n["config_status"] or "?").capitalize(),
+                   "tone": "crit" if n["config_status"] == "ERROR" else "good"},
+                  ", ".join(n["no_limits"]) or "–"] for n in nss[:room]], size=10.5, row_h=0.36)
+
+
+def supervisor_label(x: dict[str, Any]) -> str:
+    k = x.get("k8s_label") or "?"
+    return ".".join(k.split(".")[:2])
+
+
 def _next_steps(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
     acts = _actions(d, f)
     sl = c.slide("Recommended next steps", "Next steps", notes="\n".join(f"{i + 1}. {a}: {b}" for i, (a, b) in enumerate(acts)))
@@ -975,6 +1030,7 @@ def build(d: dict[str, Any]) -> bytes:
     _capacity(c, d, f)
     _compat(c, d, f)
     _vcd(c, d, f)
+    _supervisors(c, d, f)
     _readiness(c, d, f)
     _converge(c, d, f)
     _health(c, d, f)

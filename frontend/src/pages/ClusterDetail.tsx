@@ -4,6 +4,7 @@ import type { Row } from "../api";
 import { BarList, Meter } from "../components/charts";
 import { DataTable } from "../components/Table";
 import { RoleTags } from "../components/roles";
+import { SupervisorChips } from "../components/supervisor";
 import { Badge, Card, ErrorBox, Loading, PageHead, Tile, tone, toneColor } from "../components/ui";
 import { gib, int, pct, plural, ratio, speed, tib } from "../format";
 import { usePid, useProject, useView } from "../hooks";
@@ -140,6 +141,7 @@ export default function ClusterDetail() {
             <RoleTags tags={c.tags} empty={<span className="role-tag">No role</span>} />
           </Link>
         )}
+        <SupervisorChips items={c.supervisors} pid={pid} />
         <Badge status={c.verdict} text={`VCF 9.1: ${c.verdict}`} />
         <Link className="btn" to={`${base}/inventory/vms?cluster=${encodeURIComponent(c.cluster)}`}>VMs</Link>
         <Link className="btn" to={`${base}/findings?cluster=${encodeURIComponent(c.cluster)}`}>Findings</Link>

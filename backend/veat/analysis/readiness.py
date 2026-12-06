@@ -2,7 +2,7 @@
 
 A finding lands on a cluster when it names that cluster directly, or indirectly
 through an object the cluster depends on (its distributed switch, a datastore
-mounted by its hosts, or its vCenter).
+mounted by its hosts, its vCenter, or a vSphere Supervisor running on it).
 """
 
 from __future__ import annotations
@@ -13,7 +13,10 @@ _SQL = """
 CREATE OR REPLACE TABLE readiness_hit AS
 WITH f AS (SELECT * FROM finding_v WHERE readiness IS NOT NULL)
 SELECT source_id, cluster, host, object_type, object, rule_id, readiness FROM f
-WHERE cluster IS NOT NULL AND object_type NOT IN ('dvswitch', 'datastore', 'vcenter')
+WHERE cluster IS NOT NULL AND object_type NOT IN ('dvswitch', 'datastore', 'vcenter', 'supervisor')
+UNION ALL
+SELECT DISTINCT f.source_id, c.cluster, NULL, f.object_type, f.object, f.rule_id, f.readiness
+FROM f JOIN sv_cluster c ON c.source_id = f.source_id AND c.supervisor = f.object WHERE f.object_type = 'supervisor'
 UNION ALL
 SELECT DISTINCT f.source_id, h.cluster, NULL, f.object_type, f.object, f.rule_id, f.readiness
 FROM f JOIN dvs_host d ON d.source_id = f.source_id AND d.switch = f.object

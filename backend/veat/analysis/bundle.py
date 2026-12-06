@@ -18,7 +18,7 @@ import duckdb
 
 from .. import __version__
 from ..store import rows
-from . import converge, deck, grid, mgmt, network, queries, refdata, report, roles, vcd
+from . import converge, deck, grid, mgmt, network, queries, refdata, report, roles, supervisor, vcd
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -50,6 +50,7 @@ def collect(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> dict[str, A
         "models": [{"id": m["id"], "label": m["label"]} for m in models],
         "components": mgmt.components(cur),
         "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") else None,
+        "supervisors": supervisor.overview(cur, s["vcf_release"]),
         "sources": rows(cur, """SELECT id, filename, vcenter, vcenter_version, rvtools_version, exported_at, imported_at
                                 FROM source ORDER BY id"""),
         "hosts_by_verdict": rows(cur, """SELECT r.verdict, count(*) AS hosts FROM host_readiness r GROUP BY 1"""),
@@ -298,6 +299,56 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
             ("vcd_name", "VM (VCD)"), ("powerstate", "Power"), ("cpus", "vCPU"), ("memory_gb", "Memory GB"), ("used_gb", "Used GB"),
             ("os", "Guest OS"), ("networks", "Networks"), ("ips", "IP addresses"), ("cluster", "Cluster"), ("host", "Host"),
             ("readiness", "VCF 9.1 readiness")]))
+
+    sv = d["supervisors"]
+    if sv.get("present"):
+        add("supervisors", "vSphere Supervisors (VEAT Collector): status, Kubernetes version, networking, load balancer, size and usage",
+            _pick([{**x, "in_window_text": "" if x["in_window"] is None else "yes" if x["in_window"] else "no"} for x in sv["supervisors"]], [
+                ("vcenter", "vCenter"), ("supervisor", "Supervisor"), ("clusters", "Clusters"), ("zones", "Zones"), ("config_status", "Config status"),
+                ("k8s_status", "Kubernetes status"), ("k8s_label", "Kubernetes"), ("in_window_text", f"In the {sv['window']['release'] if sv['window'] else 'target'} window"),
+                ("available", "Updates offered"), ("size", "Size"), ("networking", "Networking"), ("lb", "Load balancer"),
+                ("load_balancers", "Load balancers (detail)"), ("namespaces", "Namespaces"), ("services", "Supervisor Services"),
+                ("cpu_pct", "CPU used %"), ("mem_pct", "Memory used %"), ("storage_pct", "Storage used %"), ("api_endpoint", "API endpoint"),
+                ("service_cidr", "Service CIDR"), ("pod_cidrs", "Pod CIDRs"), ("ingress_cidrs", "Ingress CIDRs"), ("egress_cidrs", "Egress CIDRs"),
+                ("nsx_project", "NSX project"), ("vpc_profile", "VPC connectivity profile"), ("default_private_cidrs", "Default private CIDRs"),
+                ("messages", "Messages")]))
+        add("supervisor-workload-networks", "Supervisor workload networks", _pick(sv["networks"], [
+            ("vcenter", "vCenter"), ("supervisor", "Supervisor"), ("network", "Network"), ("is_primary", "Primary"),
+            ("network_provider", "Provider"), ("port_group", "Port group"), ("ip_mode", "IP mode"), ("address_ranges", "Address ranges"),
+            ("subnet_mask", "Subnet mask"), ("gateway", "Gateway"), ("ns_cidrs", "Namespace network CIDRs"), ("ingress_cidrs", "Ingress CIDRs"),
+            ("egress_cidrs", "Egress CIDRs"), ("namespaces", "Namespaces")]))
+        add("supervisor-services", "Supervisor Services per Supervisor", _pick(sv["services"], [
+            ("vcenter", "vCenter"), ("service", "Service"), ("service_id", "Service ID"), ("state", "State"), ("supervisor", "Supervisor"),
+            ("installed_version", "Installed"), ("desired_version", "Desired"), ("pending", "Upgrade pending"), ("config_status", "Config status"),
+            ("versions", "Registered versions")]))
+        add("vsphere-namespaces", "vSphere Namespaces with their limits and usage", _pick(sv["namespaces"], [
+            ("vcenter", "vCenter"), ("supervisor", "Supervisor"), ("namespace", "Namespace"), ("config_status", "Config status"),
+            ("cpu_used_mhz", "CPU used MHz"), ("cpu_limit_mhz", "CPU limit MHz"), ("mem_used_mib", "Memory used MiB"),
+            ("mem_limit_mib", "Memory limit MiB"), ("storage_used_mib", "Storage used MiB"), ("storage_limit_mib", "Storage limit MiB"),
+            ("no_limits", "Without limit"), ("storage_policies", "Storage policies"), ("vm_classes", "VM classes"), ("zones", "Zones"),
+            ("network_provider", "Networking"), ("networks", "Networks"), ("vpc", "VPC"), ("vpc_private_cidrs", "VPC private CIDRs"),
+            ("self_service", "Self-service"), ("access", "Access"), ("messages", "Messages")]))
+        add("vm-classes", "VM classes", _pick(sv["vm_classes"], [
+            ("vcenter", "vCenter"), ("vm_class", "VM class"), ("vcpus", "vCPU"), ("memory_mib", "Memory MiB"),
+            ("cpu_reservation_pct", "CPU reservation %"), ("mem_reservation_pct", "Memory reservation %"), ("vgpu_profiles", "vGPU profiles"),
+            ("dpio_devices", "DirectPath I/O devices"), ("namespaces", "Namespaces"), ("vms", "VMs"), ("config_status", "Status")]))
+        add("vsphere-zones", "vSphere Zones", _pick(sv["zones"], [
+            ("vcenter", "vCenter"), ("zone", "Zone"), ("clusters", "Clusters"), ("supervisors", "Supervisors"), ("namespaces", "Namespaces"),
+            ("description", "Description")]))
+        add("nsx-projects", "NSX projects vCenter shows", _pick(sv["projects"], [
+            ("vcenter", "vCenter"), ("project", "Project"), ("is_default", "Default"), ("nsx_path", "NSX path"), ("gateways", "Gateways"),
+            ("edge_clusters", "Edge clusters"), ("external_ip_blocks", "External IP blocks"), ("vpc_profiles", "VPC connectivity profiles"),
+            ("vpcs", "VPCs")]))
+        add("nsx-vpcs", "NSX VPCs and their subnets", _pick(sv["vpcs"], [
+            ("vcenter", "vCenter"), ("project", "Project"), ("vpc", "VPC"), ("vpc_profile", "VPC connectivity profile"),
+            ("private_cidrs", "Private CIDRs"), ("subnets", "Subnets"), ("namespaces", "Namespaces"), ("nsx_path", "NSX path")]))
+        add("nsx-vpc-connectivity-profiles", "VPC connectivity profiles", _pick(sv["profiles"], [
+            ("vcenter", "vCenter"), ("project", "Project"), ("profile", "Profile"), ("is_default", "Default"), ("network_stack", "Network stack"),
+            ("transit_gateway", "Transit gateway"), ("external_ip_blocks", "External IP blocks"), ("private_tgw_ip_blocks", "Private TGW IP blocks")]))
+        add("nsx-ip-blocks", "NSX IP blocks and their usage", _pick(sv["ip_blocks"], [
+            ("vcenter", "vCenter"), ("project", "Project"), ("ip_block", "IP block"), ("kind", "Kind"), ("cidrs", "CIDRs"), ("ranges", "Ranges"),
+            ("used_ips", "Used"), ("available_ips", "Available"), ("used_pct", "Used %"), ("available_ranges", "Available ranges"),
+            ("vpc_profiles", "VPC connectivity profiles")]))
 
     for entity, desc in (("hosts", "Host inventory"), ("vms", "Virtual machine inventory")):
         e = grid.ENTITIES[entity]
