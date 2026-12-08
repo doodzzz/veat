@@ -191,6 +191,34 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
     add("compatibility-esxi-upgrade-paths", f"ESXi releases in use and their path to vSphere {cp['target']}",
         _pick(cp["esx"], [("label", "ESXi"), ("version", "Version"), ("hosts", "Hosts"), ("vms", "VMs"), ("eogs", "End of general support"),
                           ("path", "Path to target"), ("clusters", "Clusters")]))
+    hv = cp.get("hcl") or {}
+    lists = {x["category"]: x for x in hv.get("lists", []) if x.get("loaded")}
+    label = {"listed": "Listed", "confirm": "Listed, confirm with vendor", "not_listed": "Not listed", "no_match": "No HCL Match"}
+
+    def st(v: Any) -> Any:
+        return label.get(v, v)
+    if "server" in lists:
+        add("hcl-servers", f"Servers against the uploaded Compatibility Guide list ({lists['server']['file_name']})",
+            (["Vendor", "Model", "CPU", "CPU series", "Hosts", "Clusters", "HCL partner", "HCL model", "Listed for", "Note",
+              f"vSphere {cp['target']}", "VCF 9.1", "Detail"],
+             [[x["vendor"], x["model"], x["cpu_model"], x["cpu_series"], x["hosts"], x["clusters"], x["hcl_partner"], x["hcl_model"],
+               x["releases"], x["note"], st(x["status"]), st(x["status_vcf"]), x["detail"]] for x in hv["servers"]]))
+    if "cpu" in lists or "server" in lists:
+        add("hcl-cpus", "CPUs against the uploaded Compatibility Guide lists",
+            (["CPU model", "CPU series", "Decided by", "Listed for", "Hosts", "Clusters", f"vSphere {cp['target']}", "VCF 9.1"],
+             [[x["cpu_model"], x["cpu_series"], {"server": "Systems / Servers", "cpu": "CPU Series"}.get(x["basis"], ""), x["releases"],
+               x["hosts"], x["clusters"], st(x["status"]), st(x["status_vcf"])] for x in hv["cpus"]]))
+    if "io" in lists:
+        add("hcl-io-devices", f"Host adapters against the uploaded Compatibility Guide list ({lists['io']['file_name']})",
+            (["Kind", "Model", "Drivers", "Devices", "Hosts", "Clusters", "HCL brand", "HCL model", "HCL type", "Matched by",
+              "Candidates", "Restricted", "Listed for", f"vSphere {cp['target']}", "VCF 9.1"],
+             [[x["kind"], x["model"], x["drivers"], x["devices"], x["hosts"], x["clusters"], x["hcl_brand"], x["hcl_model"], x["hcl_type"],
+               x["match"], x["candidates"], x["restricted"], x["releases"], st(x["status"]), st(x["status_vcf"])] for x in hv["devices"]]))
+    if "gpu" in lists:
+        add("hcl-gpus", f"vGPU profiles against the uploaded Compatibility Guide list ({lists['gpu']['file_name']})",
+            (["vGPU profile", "GPU", "VM classes", "Supervisors", "HCL model", "Listed for", f"vSphere {cp['target']}", "VCF 9.1"],
+             [[x["profile"], x["gpu"], x["vm_classes"], ", ".join(x["supervisors"]), x["hcl_model"], x["releases"],
+               st(x["status"]), st(x["status_vcf"])] for x in hv["gpus"]]))
     add("compatibility-findings", "Every hardware and software compatibility finding for the target release",
         _query(cur, f"SELECT {finding_cols} FROM finding_v WHERE list_contains(tracks, 'compat') ORDER BY severity_rank, title, object"))
 

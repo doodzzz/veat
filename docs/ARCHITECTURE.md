@@ -24,6 +24,8 @@
 | `veat/analysis/roles.py` | Cluster roles (`cluster_tag`, keyed by vCenter + cluster name so it survives re-imports) and suggestions from detected appliances |
 | `veat/analysis/network.py` | Port groups (`pg_x`), VM adapters (`nic_x`), VM addresses (`vm_ip`), VMkernel adapters (`vmk_x`); VLAN, port group, IP range and VMkernel read models and the conflict checks |
 | `veat/analysis/supervisor.py` | vSphere Supervisors and NSX VPCs (VEAT Collector 1.3 sheets): `sv_x`, `sv_cluster`, `sv_ns_x`, `sv_svc_x`, `ipblock_x`; the Kubernetes window per 9.1.x release, every Supervisor and VPC IPv4 range with its reach (internal, routed, workload, control plane), the size of the Supervisor on a cluster for sizing, and the Supervisors & VPCs read model |
+| `veat/analysis/hcl.py`, `veat/api/hcl.py` | Administration › Update HCL: parse the Broadcom Compatibility Guide's CSV exports (Systems / Servers, CPU Series, IO Devices, GPUs), store each category as normalised JSON in `<data_dir>/hcl/<category>.json`, and the stamp that re-analyses projects when a list changes |
+| `veat/analysis/hclmatch.py` | Match each project against the uploaded lists: `hcl_host` (server model + CPU series, CPU series), `hcl_device` (HBA and NIC models), `hcl_gpu` (vGPU profiles); where the guide matched, it sets `host_x.cpu_status` / `cpu_status_vcf` and replaces the driver-name rules |
 | `veat/analysis/vcd.py` | VMware Cloud Director tenants: `vcd_vm` parsed from resource pool and folder names; tenant grouping (by settings) at query time |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
@@ -135,6 +137,24 @@ half-analysed project. A failed import rolls back completely.
   so changing the 9.1.x release re-evaluates `SV-K8S-BELOW` (remediate) and `SV-K8S-ABOVE` (blocker).
 - Sizing and convergence take the control plane size *as found* (`supervisor_size=detected`, the default): the
   largest Supervisor on the chosen management cluster, else the pack's default size.
+
+### Compatibility Guide (HCL) details
+
+- **Format.** The guide's *Export to CSV* builds the file in the browser: header unquoted, every value quoted without
+  escaping, list items one per line, and every comma inside a value replaced by a line break. `hcl.records()` is a
+  tolerant CSV reader (a quote only ends a value when a comma or line end follows; doubled quotes still work);
+  single-valued columns re-join their lines with ", ", list columns (releases, device types, GPU lists, CPUIDs) split
+  on them. Duplicate entries (another device ID of the same model) are merged.
+- **Matching.** Servers: vendor group (first word, with aliases) + model key (alphanumerics, vendor words and Lenovo
+  machine types removed, Cisco UCSC-/UCSB- collapsed) + the host's CPU series among that model's rows. CPU series:
+  each series name is turned into number patterns (Intel: trailing zeros are wildcards, "6300/5300" covers 63xx and
+  53xx in that tier; AMD: "7003" = 7xx3, "7Fx2" = 7F?2), ties broken by codename hints (H suffix = Cooper Lake,
+  4-socket and EE LCC variants last, E-2200 by core count). Adapters: exact model key, else shared model codes
+  (tokens with letters and digits, or 4+ digits, without speeds, port counts or bus names), NIC rows only for NICs.
+- **Statuses.** `listed`, `confirm` (listed with the confirm-with-vendor note for that release), `not_listed` (in the
+  list, not for that release) and `no_match`, for the compatibility target and for the VCF 9.1 ESXi release.
+- **Freshness.** `hcl.stamp()` (sha256 prefixes of the four files) is stored in the project stats; `reader()`
+  re-analyses a project whose stamp differs.
 
 ### Import and convergence details
 

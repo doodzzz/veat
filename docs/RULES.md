@@ -1,10 +1,10 @@
 # VEAT rule catalogue
 
-105 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.1). Thresholds in titles and descriptions follow the project settings.
+116 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.1). Thresholds in titles and descriptions follow the project settings.
 
 A rule can belong to more than one track; it is listed under the first that applies.
 
-## VCF 9.1 readiness (48)
+## VCF 9.1 readiness (56)
 
 | Rule | Check | Area | Impact | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -13,6 +13,14 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCF-CPU-DEPRECATED` | Host CPU deprecated in VCF 9.x | Hardware | review | The CPU is accepted by ESX 9.x with an installer warning and is planned to be discontinued in the next major release. Skylake-SP additionally requires OEM confirmation (KB 428874). | Supported for VCF 9.1. Confirm OEM support for the server model and schedule replacement before the next major release. |
 | `VCF-DRV-UNSUPPORTED` | I/O device driver not present in ESX 9.1 | Hardware | blocker | The adapter depends on a driver that is not part of ESX 9.1. After the upgrade the device disappears, which can remove storage or network connectivity. | Replace the adapter before the upgrade and re-run the assessment. |
 | `VCF-DRV-DEPRECATED` | I/O device deprecated in ESX 9.1 | Hardware | review | The device family is on the ESX 9.1 deprecation list. It keeps working in 9.1 without new features (for example no Enhanced Data Path). | Confirm the exact adapter model against the release notes and plan replacement. |
+| `VCF-HCL-SERVER-NOT-LISTED` | Server not listed for ESXi 9.1 in the Compatibility Guide | Hardware | blocker | The uploaded Systems / Servers list has this server model with this CPU series, but not for ESXi 9.1: it is not a supported host for VCF 9.1.1. | Replace the host or confirm certification with the vendor before including it in the VCF design. |
+| `VCF-HCL-SERVER-CONFIRM` | Server certified for ESXi 9.x with a confirm-with-vendor note | Hardware | review | The Compatibility Guide lists this server for ESXi 9.x with "VCF Supported. Confirm w/Vendor": the CPU generation is deprecated (KB 428874) and the server vendor must confirm support. | Get the vendor's written support statement for VCF 9.x on this model, and plan its replacement. |
+| `HCL-SERVER-NO-MATCH` | No HCL Match: server | Hardware | review | The server model (with its CPU series) was not found in the uploaded Systems / Servers list, so its certification is not assessed. | Look the model up in the Broadcom Compatibility Guide; upload an export that covers it, or record the result in the manual checklist. |
+| `HCL-CPU-NO-MATCH` | No HCL Match: CPU | Hardware | review | The CPU was not found in the uploaded CPU Series list; VEAT falls back to its built-in CPU rules for this host. | Check the processor in the Broadcom Compatibility Guide. |
+| `VCF-HCL-IO-NOT-LISTED` | I/O device not listed for ESXi 9.1 in the Compatibility Guide | Hardware | blocker | The adapter is in the uploaded IO Devices list, but not for ESXi 9.1: it is not supported in VCF 9.1.1. | Replace the adapter before the upgrade and re-run the assessment. |
+| `HCL-IO-NO-MATCH` | No HCL Match: I/O device | Hardware | review | The adapter model was not found in the uploaded IO Devices list; the built-in driver rules still apply to it. | Look the adapter up in the Broadcom Compatibility Guide (by vendor and device ID if the name differs). |
+| `VCF-HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | remediate | The GPU behind the vGPU profile is not listed for ESXi 9.1; VMs using the profile cannot run on VCF 9.1.1. | Replace the GPUs or move the GPU workloads before the upgrade. |
+| `HCL-GPU-NO-MATCH` | No HCL Match: GPU | Hardware | review | The GPU named by the vGPU profile was not found in the uploaded GPUs list. | Check the GPU model in the Broadcom Compatibility Guide. |
 | `VCF-ESX-MIN` | ESXi below the minimum source release (8.0.3) | Lifecycle | remediate | vSphere 8.0 U3 is the minimum source for upgrading, converging or importing into VCF 9.1. | Upgrade vCenter and then these hosts to an 8.0 U3 build that pre-dates your VCF target release, after checking CPU and device support for 8.0. |
 | `VCF-ESX-BACK-IN-TIME` | ESXi build is newer than VCF 9.1.1 (back-in-time) | Lifecycle | remediate | Upgrading from a source build released after the target build would regress security fixes, so upgrade and converge are not supported. Import is still allowed. | Either target a later VCF 9.1.x release than VCF 9.1.1 (change it in project settings), or import the environment first and upgrade afterwards. |
 | `VCF-ESX-BUILD-UNKNOWN` | ESXi build missing from the reference data | Lifecycle | review | The back-in-time check compares build release dates. This build is not in the reference pack. | Update the reference data pack, or check the build date manually against KB 2143832. |
@@ -57,7 +65,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `SV-K8S-ABOVE` | Supervisor Kubernetes newer than VCF 9.1.1 supports | Supervisor | blocker | The Supervisor already runs a Kubernetes version newer than the vCenter of VCF 9.1.1 supports. | Target a later VCF 9.1 release whose vCenter supports this Kubernetes version. |
 | `SV-NSX-SEGMENTS` | Supervisor on classic NSX segment networking | Supervisor | review | The vSphere Client in 9.1 no longer deploys a Supervisor on classic NSX segment networking (the API still does); existing ones keep running. New Supervisors use NSX VPC, or VDS networking. | Keep running it as it is; design new Supervisors on NSX VPC (or VDS) networking. |
 
-## Compatibility with the target vSphere release (8)
+## Compatibility with the target vSphere release (11)
 
 | Rule | Check | Area | Severity | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -69,6 +77,9 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `LC-VM-HW-ABOVE-TARGET` | VM hardware version newer than vSphere 9.1 supports | Lifecycle | high | The VM cannot run on a host of the target release because its virtual hardware is newer than the release supports. | This only occurs when the target is older than the current platform. Recreate or convert the VM for the older release. |
 | `GUEST-TERMINATED` | Guest OS no longer supported on vSphere 9.1 | Guest OS | high | Support for this guest operating system is terminated in vSphere 9.1. The VM may keep running but is unsupported. | Migrate the workload to a supported operating system or isolate and retire it before the upgrade. |
 | `GUEST-DEPRECATED` | Guest OS deprecated on vSphere 9.1 | Guest OS | low | The guest operating system is deprecated in vSphere 9.1 and will lose support in a future release. | Add these VMs to the OS modernisation backlog. |
+| `HCL-SERVER-NOT-LISTED` | Server not listed for ESXi 9.1 in the Compatibility Guide | Hardware | critical | The uploaded Systems / Servers list has this server model with this CPU series, but not for ESXi 9.1: the combination is not certified for that release. | Check the server vendor's support statement; plan a refresh or stay on a certified release. |
+| `HCL-IO-NOT-LISTED` | I/O device not listed for ESXi 9.1 in the Compatibility Guide | Hardware | high | The adapter is in the uploaded IO Devices list, but not for ESXi 9.1. | Replace the adapter or confirm a certified driver for the exact device before the upgrade. |
+| `HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | medium | The GPU behind the vGPU profile is in the uploaded GPUs list, but not for ESXi 9.1. | Plan a GPU refresh, or keep GPU workloads on a certified release. |
 
 ## Estate health (49)
 

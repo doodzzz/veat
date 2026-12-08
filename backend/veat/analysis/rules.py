@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from . import refdata, supervisor
+from . import hcl, refdata, supervisor
 from .derive import STANDALONE
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -76,6 +76,19 @@ def build(s: dict[str, Any]) -> list[Rule]:
         JOIN x_driver x ON x.driver = d.driver JOIN ref_driver r ON r.prio = x.ref_prio"""
     drv_cols = ("d.source_id, 'host' AS object_type, d.host AS object, d.datacenter, "
                 f"coalesce(d.cluster, '{STANDALONE}') AS cluster, d.host")
+    # The Compatibility Guide decides for adapters it matched (Administration › Update HCL).
+    hcl_decided = """ AND NOT EXISTS (SELECT 1 FROM hcl_device hd WHERE hd.source_id = d.source_id AND hd.host = d.host
+                      AND hd.device = d.device AND hd.kind = d.kind AND hd.status IN ('listed', 'not_listed'))"""
+    vcf_esx = hcl.release_key(release["id"]) or "9.1"
+    bcg = src.get("bcg")
+    hcl_host = f"h.source_id, 'host' AS object_type, h.host AS object, h.datacenter, coalesce(h.cluster, '{STANDALONE}') AS cluster, h.host"
+    hcl_dev = f"d.source_id, 'host' AS object_type, d.host AS object, d.datacenter, coalesce(d.cluster, '{STANDALONE}') AS cluster, d.host"
+    dev_detail = ("d.kind || ' ' || d.device || ': ' || d.model || coalesce(' (driver ' || d.driver || ')', '') || ' matches ' || "
+                  "CASE WHEN starts_with(lower(d.hcl_model), lower(d.hcl_brand)) THEN d.hcl_model ELSE d.hcl_brand || ' ' || d.hcl_model END || ' by ' || d.match || ', listed for ' || coalesce(d.releases, 'no release')")
+    gpu_from = """FROM (SELECT *, unnest(CASE WHEN len(supervisors) = 0 THEN [NULL::VARCHAR] ELSE supervisors END) AS sv FROM hcl_gpu) g"""
+    gpu_cols = ("g.source_id, CASE WHEN g.sv IS NULL THEN 'vm_class' ELSE 'supervisor' END AS object_type, coalesce(g.sv, g.vm_class) AS object, "
+                "NULL AS datacenter, NULL AS cluster, NULL AS host")
+    gpu_detail = "'VM class ' || g.vm_class || ' uses vGPU profile ' || g.profile || coalesce(' (' || g.gpu || ')', '')"
     drv_detail = ("d.kind || ' ' || d.device || ' uses driver ' || d.driver || ' (' || r.family || '). ' || r.note"
                   " || CASE WHEN r.confidence = 'indicative' THEN ' [indicative - confirm in the Broadcom Compatibility Guide]' ELSE '' END")
 
@@ -101,12 +114,12 @@ def build(s: dict[str, Any]) -> list[Rule]:
           "Check the model in the Broadcom Compatibility Guide and extend the reference data pack if it recurs.",
           ("compat", "vcf"), "review", src.get("bcg")),
         R("HW-DRV-UNSUPPORTED", f"I/O device driver removed in vSphere {target}", "Hardware", "critical",
-          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status IN {BAD_CPU}",
+          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status IN {BAD_CPU}{hcl_decided}",
           f"The device is claimed by a driver that no longer exists in vSphere {target}; the device will not be recognised after the upgrade.",
           "Replace the adapter with a supported model, or confirm a native replacement driver exists for the exact device.",
           ("compat",), reference=src.get("kb391170")),
         R("HW-DRV-DEPRECATED", f"I/O device deprecated in vSphere {target}", "Hardware", "medium",
-          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status IN ('deprecated', 'review')",
+          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status IN ('deprecated', 'review'){hcl_decided}",
           f"The device family is deprecated (or partly deprecated) in vSphere {target}: it still works but receives no new features and will be removed later.",
           "Verify the exact adapter model and plan its replacement with the next hardware change.",
           ("compat",), reference=src.get("vcf91psn")),
@@ -148,15 +161,77 @@ def build(s: dict[str, Any]) -> list[Rule]:
           "Supported for VCF 9.1. Confirm OEM support for the server model and schedule replacement before the next major release.",
           ("vcf",), "review", src.get("kb428874")),
         R("VCF-DRV-UNSUPPORTED", "I/O device driver not present in ESX 9.1", "Hardware", "critical",
-          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status_vcf IN {BAD_CPU}",
+          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status_vcf IN {BAD_CPU}{hcl_decided}",
           "The adapter depends on a driver that is not part of ESX 9.1. After the upgrade the device disappears, which can remove storage or network connectivity.",
           "Replace the adapter before the upgrade and re-run the assessment.",
           ("vcf",), "blocker", src.get("kb391170")),
         R("VCF-DRV-DEPRECATED", "I/O device deprecated in ESX 9.1", "Hardware", "medium",
-          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status_vcf IN ('deprecated', 'review')",
+          f"SELECT {drv_cols}, {drv_detail} AS detail, NULL AS value {driver_join} WHERE r.status_vcf IN ('deprecated', 'review'){hcl_decided}",
           "The device family is on the ESX 9.1 deprecation list. It keeps working in 9.1 without new features (for example no Enhanced Data Path).",
           "Confirm the exact adapter model against the release notes and plan replacement.",
           ("vcf",), "review", src.get("vcf91psn")),
+        # ------------------------------------------------------------------ Broadcom Compatibility Guide (uploaded HCL)
+        R("HCL-SERVER-NOT-LISTED", f"Server not listed for ESXi {target} in the Compatibility Guide", "Hardware", "critical",
+          f"""SELECT {hcl_host}, h.vendor || ' ' || h.model || ' with ' || h.server_series || ' is listed for ' || h.server_releases
+                     || ', not for ESXi {target}.' AS detail, NULL AS value FROM hcl_host h WHERE h.server_status = 'not_listed'""",
+          f"The uploaded Systems / Servers list has this server model with this CPU series, but not for ESXi {target}: the combination is not certified for that release.",
+          "Check the server vendor's support statement; plan a refresh or stay on a certified release.",
+          ("compat",), reference=bcg),
+        R("VCF-HCL-SERVER-NOT-LISTED", f"Server not listed for ESXi {vcf_esx} in the Compatibility Guide", "Hardware", "critical",
+          f"""SELECT {hcl_host}, h.vendor || ' ' || h.model || ' with ' || h.server_series || ' is listed for ' || h.server_releases
+                     || ', not for ESXi {vcf_esx}.' AS detail, NULL AS value FROM hcl_host h WHERE h.server_status_vcf = 'not_listed'""",
+          f"The uploaded Systems / Servers list has this server model with this CPU series, but not for ESXi {vcf_esx}: it is not a supported host for {release['label']}.",
+          "Replace the host or confirm certification with the vendor before including it in the VCF design.",
+          ("vcf",), "blocker", bcg),
+        R("VCF-HCL-SERVER-CONFIRM", "Server certified for ESXi 9.x with a confirm-with-vendor note", "Hardware", "medium",
+          f"""SELECT {hcl_host}, h.vendor || ' ' || h.model || ' with ' || h.server_series || ': ' || h.server_note AS detail,
+                     NULL AS value FROM hcl_host h WHERE h.server_status_vcf = 'confirm'""",
+          "The Compatibility Guide lists this server for ESXi 9.x with \"VCF Supported. Confirm w/Vendor\": the CPU generation is deprecated (KB 428874) and the server vendor must confirm support.",
+          "Get the vendor's written support statement for VCF 9.x on this model, and plan its replacement.",
+          ("vcf",), "review", src.get("kb428874")),
+        R("HCL-SERVER-NO-MATCH", "No HCL Match: server", "Hardware", "low",
+          f"""SELECT {hcl_host}, coalesce(h.server_detail, h.vendor || ' ' || h.model || ' (' || coalesce(h.cpu_model, '?')
+                     || ') is not in the uploaded Systems / Servers list.') AS detail, NULL AS value FROM hcl_host h WHERE h.server_status = 'no_match'""",
+          "The server model (with its CPU series) was not found in the uploaded Systems / Servers list, so its certification is not assessed.",
+          "Look the model up in the Broadcom Compatibility Guide; upload an export that covers it, or record the result in the manual checklist.",
+          ("compat", "vcf"), "review", bcg),
+        R("HCL-CPU-NO-MATCH", "No HCL Match: CPU", "Hardware", "low",
+          f"""SELECT {hcl_host}, coalesce(h.cpu_model, 'no CPU model reported') || ' is not covered by the uploaded CPU Series list.' AS detail,
+                     NULL AS value FROM hcl_host h WHERE h.cpu_hcl_status = 'no_match'""",
+          "The CPU was not found in the uploaded CPU Series list; VEAT falls back to its built-in CPU rules for this host.",
+          "Check the processor in the Broadcom Compatibility Guide.",
+          ("compat", "vcf"), "review", bcg),
+        R("HCL-IO-NOT-LISTED", f"I/O device not listed for ESXi {target} in the Compatibility Guide", "Hardware", "high",
+          f"SELECT {hcl_dev}, {dev_detail} || ', not ESXi {target}.' AS detail, NULL AS value FROM hcl_device d WHERE d.status = 'not_listed'",
+          f"The adapter is in the uploaded IO Devices list, but not for ESXi {target}.",
+          "Replace the adapter or confirm a certified driver for the exact device before the upgrade.",
+          ("compat",), reference=bcg),
+        R("VCF-HCL-IO-NOT-LISTED", f"I/O device not listed for ESXi {vcf_esx} in the Compatibility Guide", "Hardware", "high",
+          f"SELECT {hcl_dev}, {dev_detail} || ', not ESXi {vcf_esx}.' AS detail, NULL AS value FROM hcl_device d WHERE d.status_vcf = 'not_listed'",
+          f"The adapter is in the uploaded IO Devices list, but not for ESXi {vcf_esx}: it is not supported in {release['label']}.",
+          "Replace the adapter before the upgrade and re-run the assessment.",
+          ("vcf",), "blocker", bcg),
+        R("HCL-IO-NO-MATCH", "No HCL Match: I/O device", "Hardware", "low",
+          f"""SELECT {hcl_dev}, d.kind || ' ' || d.device || ': ' || d.model || coalesce(' (driver ' || d.driver || ')', '')
+                     || ' is not in the uploaded IO Devices list.' AS detail, NULL AS value FROM hcl_device d WHERE d.status = 'no_match'""",
+          "The adapter model was not found in the uploaded IO Devices list; the built-in driver rules still apply to it.",
+          "Look the adapter up in the Broadcom Compatibility Guide (by vendor and device ID if the name differs).",
+          ("compat", "vcf"), "review", bcg),
+        R("HCL-GPU-NOT-LISTED", f"GPU not listed for ESXi {target} in the Compatibility Guide", "Hardware", "medium",
+          f"SELECT {gpu_cols}, {gpu_detail} || ': ' || g.hcl_model || ' is listed for ' || g.releases || ', not ESXi {target}.' AS detail, NULL AS value {gpu_from} WHERE g.status = 'not_listed'",
+          f"The GPU behind the vGPU profile is in the uploaded GPUs list, but not for ESXi {target}.",
+          "Plan a GPU refresh, or keep GPU workloads on a certified release.",
+          ("compat",), reference=bcg),
+        R("VCF-HCL-GPU-NOT-LISTED", f"GPU not listed for ESXi {vcf_esx} in the Compatibility Guide", "Hardware", "medium",
+          f"SELECT {gpu_cols}, {gpu_detail} || ': ' || g.hcl_model || ' is listed for ' || g.releases || ', not ESXi {vcf_esx}.' AS detail, NULL AS value {gpu_from} WHERE g.status_vcf = 'not_listed'",
+          f"The GPU behind the vGPU profile is not listed for ESXi {vcf_esx}; VMs using the profile cannot run on {release['label']}.",
+          "Replace the GPUs or move the GPU workloads before the upgrade.",
+          ("vcf",), "remediate", bcg),
+        R("HCL-GPU-NO-MATCH", "No HCL Match: GPU", "Hardware", "low",
+          f"SELECT {gpu_cols}, {gpu_detail} || ' is not in the uploaded GPUs list.' AS detail, NULL AS value {gpu_from} WHERE g.status = 'no_match'",
+          "The GPU named by the vGPU profile was not found in the uploaded GPUs list.",
+          "Check the GPU model in the Broadcom Compatibility Guide.",
+          ("compat", "vcf"), "review", bcg),
         R("VCF-ESX-MIN", f"ESXi below the minimum source release ({vcf['min_source_esx']})", "Lifecycle", "high",
           f"""SELECT {HOST}, 'Running ESXi ' || esx_label || ' (build ' || coalesce(esx_build::VARCHAR, '?') || '). Upgrade to 8.0 U3 before upgrade, converge or import.' AS detail,
                      esx_num AS value FROM host_x WHERE esx_num < {vcf_min_esx}""",

@@ -12,7 +12,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 
 from . import __version__, store
-from .api import analysis, cores, projects, system
+from .api import analysis, cores, hcl, projects, system
 from .api import auth as auth_api
 from .config import get_config
 
@@ -56,7 +56,7 @@ def create_app() -> FastAPI:
     def health() -> dict:
         return {"status": "ok", "version": __version__}
 
-    for module in (auth_api, projects, analysis, system, cores):
+    for module in (auth_api, projects, analysis, system, cores, hcl):
         app.include_router(module.router)
 
     ui = cfg.ui_dir

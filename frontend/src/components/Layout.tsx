@@ -140,6 +140,7 @@ export function AppShell() {
         <Item to="/cores" icon="chip">Core calculation</Item>
         <div className="nav-section">Administration</div>
         <Item to="/system" icon="gear">System</Item>
+        <Item to="/hcl" icon="certificate">Update HCL</Item>
       </nav>
       <main className="main"><Suspense fallback={<Loading />}><Outlet /></Suspense></main>
     </div>

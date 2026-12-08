@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from starlette.responses import Response
 
 from .. import meta, store
-from ..analysis import engine, refdata
+from ..analysis import engine, hcl, refdata
 from ..analysis import settings as settings_mod
 
 
@@ -84,6 +84,7 @@ def reader(pid: str) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any]]:
     stats = project["stats"]
     if not stats.get("sources"):
         raise HTTPException(409, "No data yet. Import an RVTools export first.")
-    if stats.get("refpack") != refdata.load()["version"] or stats.get("engine") != engine.ENGINE_VERSION:
+    if (stats.get("refpack") != refdata.load()["version"] or stats.get("engine") != engine.ENGINE_VERSION
+            or stats.get("hcl") != hcl.stamp()):
         run_analysis(pid)
     return store.cursor(pid), project_settings(project)

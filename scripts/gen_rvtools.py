@@ -126,6 +126,15 @@ VCD_RP = {  # CPU limit, CPU reservation (MHz), memory limit, memory reservation
 }
 
 
+# vSphere's PCI device names for the demo NIC drivers (VEAT Collector writes them in vNIC "Model").
+NIC_MODELS = {
+    "icen": "Intel(R) Ethernet Controller E810-XXV for SFP", "bnxtnet": "BCM57414 NetXtreme-E 10Gb/25Gb RDMA Ethernet Controller",
+    "qedentv": "QLogic FastLinQ QL41xxx 1/10/25 GbE Ethernet Adapter", "nenic": "Cisco VIC Ethernet NIC",
+    "nmlx5_core": "MT27800 Family [ConnectX-5]", "nmlx4_en": "MT27520 Family [ConnectX-3 Pro]",
+    "i40en": "Intel(R) Ethernet Controller X710 for 10GbE SFP+", "igbn": "Intel(R) I350 Gigabit Network Connection",
+}
+
+
 # ---- VEAT Collector 1.3: Supervisor and VPC sheets (headers as the collector writes them, without the VI SDK tail)
 WCP_SHEETS = [
     ("vSupervisor", ["Supervisor", "Supervisor ID", "Config status", "Kubernetes status", "Kubernetes version",
@@ -441,8 +450,9 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
                       "Certificate Subject", "Object ID", "UUID"] + TAIL)
     b.sheet("vHBA", ["Host", "Datacenter", "Cluster", "Device", "Type", "Status", "Bus", "Pci", "Driver", "Model",
                      "WWN"] + TAIL)
-    b.sheet("vNIC", ["Host", "Datacenter", "Cluster", "Network Device", "Driver", "Speed", "Duplex", "MAC", "Switch",
-                     "Uplink port", "PCI", "WakeOn"] + TAIL)
+    # VEAT Collector also writes the adapter model (vSphere's PCI device name) after Driver, as vHBA does.
+    b.sheet("vNIC", ["Host", "Datacenter", "Cluster", "Network Device", "Driver"] + (["Model"] if collector else [])
+            + ["Speed", "Duplex", "MAC", "Switch", "Uplink port", "PCI", "WakeOn"] + TAIL)
     b.sheet("vSwitch", ["Host", "Datacenter", "Cluster", "Switch", "# Ports", "Free Ports", "Promiscuous Mode",
                         "Mac Changes", "Forged Transmits", "Traffic Shaping", "Width", "Peak", "Burst", "Policy",
                         "Reverse Policy", "Notify Switch", "Rolling Order", "Offload", "TSO", "Zero Copy Xmit", "MTU"] + TAIL)
@@ -925,7 +935,8 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         sw = "vSwitch0" if std else c["net"][4:]
         for ni in range(n_nic):
             down = rng.random() < 0.02
-            b.add("vNIC", {**loc, "Network Device": f"vmnic{ni}", "Driver": drv, "Speed": 0 if down else speed,
+            b.add("vNIC", {**loc, "Network Device": f"vmnic{ni}", "Driver": drv, **({"Model": NIC_MODELS.get(drv, "")} if collector else {}),
+                           "Speed": 0 if down else speed,
                            "Duplex": not down, "MAC": mac(), "Switch": "vSwitch0" if (std or ni < 0) else sw,
                            "Uplink port": f"uplink{ni + 1}", "PCI": f"0000:{0x18 + ni // 2:02x}:00.{ni % 2}", "WakeOn": False, **tail})
         b.add("vHBA", {**loc, "Device": "vmhba0", "Type": "Block", "Status": "unknown", "Bus": 0, "Pci": "0000:00:11.5",

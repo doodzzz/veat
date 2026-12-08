@@ -6,11 +6,12 @@ import { NeedsData } from "../components/Layout";
 import { DataTable } from "../components/Table";
 import type { Col } from "../components/Table";
 import { Badge, Banner, Card, ErrorBox, Loading, PageHead, Segmented, Spinner, Tabs, Tile } from "../components/ui";
+import { Link } from "react-router-dom";
 import { date, int, speed } from "../format";
 import { usePid, useProject, useRefreshProject, useView } from "../hooks";
 import { FindingsGrid } from "./Findings";
 
-type Tab = "cpu" | "devices" | "esx" | "guests" | "hw" | "findings";
+type Tab = "hcl" | "cpu" | "devices" | "esx" | "guests" | "hw" | "findings";
 
 interface Compat {
   target: string;
@@ -23,6 +24,85 @@ interface Compat {
   esx: Row[];
   hw_versions: Row[];
   sources: Record<string, string>;
+  hcl: HclView;
+}
+
+interface HclView {
+  lists: { category: string; title: string; loaded: boolean; file_name?: string; uploaded_at?: number; count?: number; releases?: string[] }[];
+  servers: Row[]; cpus: Row[]; devices: Row[]; gpus: Row[];
+  summary: Record<string, Record<string, number>>;
+}
+
+type HclPart = "servers" | "cpus" | "devices" | "gpus";
+const HCL_ORDER = ["not_listed", "no_match", "confirm", "listed"];
+
+/** What the uploaded Broadcom Compatibility Guide lists say about this project's hardware. */
+function HclTab({ h, target }: { h: HclView; target: string }) {
+  const lists = Object.fromEntries(h.lists.map((l) => [l.category, l]));
+  const parts: { key: HclPart; label: string; cat: string; rows: Row[] }[] = [
+    { key: "servers", label: "Servers", cat: "server", rows: h.servers },
+    { key: "cpus", label: "CPUs", cat: "cpu", rows: h.cpus },
+    { key: "devices", label: "I/O devices", cat: "io", rows: h.devices },
+    { key: "gpus", label: "GPUs", cat: "gpu", rows: h.gpus },
+  ];
+  const [part, setPart] = useState<HclPart>("servers");
+  const cur = parts.find((p) => p.key === part)!;
+  const statusCols: Col[] = [
+    { key: "status", label: `vSphere ${target}`, value: (r) => HCL_ORDER.indexOf(r.status), csv: (r) => r.status, render: (r) => <Badge status={r.status} /> },
+    { key: "status_vcf", label: "VCF 9.1", value: (r) => HCL_ORDER.indexOf(r.status_vcf), csv: (r) => r.status_vcf, render: (r) => <Badge status={r.status_vcf} /> },
+  ];
+  const cols: Record<HclPart, Col[]> = {
+    servers: [
+      { key: "model", label: "Server", render: (r) => <div style={{ minWidth: 200 }}><b style={{ fontWeight: 600 }}>{r.vendor} {r.model}</b><div className="muted" style={{ fontSize: 12 }}>{r.cpu_model}</div></div> },
+      { key: "vendor", label: "Vendor", hidden: true }, { key: "cpu_model", label: "CPU", hidden: true },
+      { key: "hosts", label: "Hosts", num: true, render: (r) => int(r.hosts) },
+      ...statusCols,
+      { key: "hcl_model", label: "Compatibility Guide entry", className: "wrap",
+        render: (r) => (r.hcl_model ? <>{r.hcl_partner} {r.hcl_model}<div className="muted" style={{ fontSize: 12 }}>{r.cpu_series}</div></> : <span className="muted">–</span>) },
+      { key: "releases", label: "Listed for" },
+      { key: "detail", label: "Note", className: "wrap sub", value: (r) => r.note || r.detail },
+      { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
+    ],
+    cpus: [
+      { key: "cpu_model", label: "CPU model", render: (r) => <b style={{ fontWeight: 600 }}>{r.cpu_model}</b> },
+      { key: "hosts", label: "Hosts", num: true, render: (r) => int(r.hosts) },
+      ...statusCols,
+      { key: "cpu_series", label: "CPU series", className: "wrap", render: (r) => r.cpu_series ?? <span className="muted">–</span> },
+      { key: "basis", label: "Decided by", value: (r) => (r.basis === "server" ? "Systems / Servers" : r.basis === "cpu" ? "CPU Series" : "") },
+      { key: "releases", label: "Listed for" },
+      { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
+    ],
+    devices: [
+      { key: "model", label: "Adapter", render: (r) => <div style={{ minWidth: 220 }}><b style={{ fontWeight: 600 }}>{r.model}</b><div className="muted" style={{ fontSize: 12 }}>{r.kind} · {r.drivers}</div></div> },
+      { key: "kind", label: "Kind", hidden: true }, { key: "drivers", label: "Drivers", hidden: true },
+      { key: "devices", label: "Devices", num: true, render: (r) => int(r.devices) },
+      { key: "hosts", label: "Hosts", num: true, render: (r) => int(r.hosts) },
+      ...statusCols,
+      { key: "hcl_model", label: "Compatibility Guide entry", className: "wrap",
+        render: (r) => (r.hcl_model ? <>{String(r.hcl_model).toLowerCase().startsWith(String(r.hcl_brand ?? "").toLowerCase()) ? r.hcl_model : `${r.hcl_brand} ${r.hcl_model}`}{r.restricted && <> <Badge status="review" text="Restricted" /></>}
+          <div className="muted" style={{ fontSize: 12 }}>{r.hcl_type} · by {r.match}{r.candidates > 1 ? ` · ${r.candidates} entries` : ""}</div></> : <span className="muted">–</span>) },
+      { key: "releases", label: "Listed for" },
+      { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
+    ],
+    gpus: [
+      { key: "profile", label: "vGPU profile", className: "mono", render: (r) => <b>{r.profile}</b> },
+      { key: "gpu", label: "GPU" }, { key: "vm_classes", label: "VM classes" },
+      { key: "supervisors", label: "Supervisors", value: (r) => (r.supervisors ?? []).join(", ") },
+      ...statusCols,
+      { key: "hcl_model", label: "Compatibility Guide entry", className: "wrap" },
+      { key: "releases", label: "Listed for" },
+    ],
+  };
+  const loaded = lists[cur.cat]?.loaded || (part === "cpus" && lists.server?.loaded);
+  return (
+    <div className="card">
+      <DataTable rows={cur.rows} cols={cols[part]} rowKey={(_r, i) => `${part}-${i}`} csv={`compatibility-hcl-${part}`} search maxHeight={MAX_H}
+        initialSort={{ key: "status_vcf", dir: "asc" }}
+        empty={loaded ? "Nothing in this project to match." : <>No {lists[cur.cat]?.title ?? cur.label} list uploaded: <Link to="/hcl">Administration › Update HCL</Link>.</>}
+        toolbar={<Segmented label="Category" value={part} onChange={setPart}
+          options={parts.map((p) => ({ key: p.key, label: `${p.label} ${p.rows.length || ""}`.trim() }))} />} />
+    </div>
+  );
 }
 
 /** One status column per vSphere release; the project's target release is highlighted. */
@@ -33,7 +113,8 @@ function versionCols(versions: string[], target: string, basis = true): Col[] {
       thClass: v === target ? "target" : undefined, className: v === target ? "target" : undefined, render: (r) => <Badge status={r.status[v]} />,
     })),
     ...(basis ? [
-      { key: "confidence", label: "Basis", render: (r: Row) => (r.confidence ? <Badge status={r.confidence === "verified" ? "verified" : "indicative"} text={r.confidence} /> : <span className="muted">–</span>) },
+      { key: "confidence", label: "Basis", render: (r: Row) => (r.confidence === "hcl" ? <Badge status="hcl" text="Compatibility Guide" />
+        : r.confidence ? <Badge status={r.confidence === "verified" ? "verified" : "indicative"} text={r.confidence} /> : <span className="muted">–</span>) },
       { key: "note", label: "Note", className: "wrap sub" },
     ] : []),
   ];
@@ -51,6 +132,7 @@ function CompatibilityBody() {
   if (isLoading) return <Loading />;
   if (error || !data || !project) return <div className="page"><ErrorBox error={error} /></div>;
   const { target, versions, summary } = data;
+  const hclLoaded = (data.hcl?.lists ?? []).filter((l) => l.loaded);
   const bad = (summary.hosts.discontinued ?? 0) + (summary.hosts.not_supported ?? 0);
   const setTarget = async (v: string) => {
     setSwitching(true);
@@ -81,17 +163,28 @@ function CompatibilityBody() {
         <Card title={`Hosts by CPU support on vSphere ${target}`}>
           <StackBar segments={segmentsOf(summary.hosts, CPU_STATUSES).filter((s) => s.value > 0 || s.key === "supported")} unit="hosts" />
         </Card>
-        <Banner>
-          <b>Verified</b> entries were checked against the cited Broadcom source when the reference pack was built; <b>indicative</b> entries are
-          best knowledge and must be confirmed in the{" "}
-          <a href={data.sources.bcg} target="_blank" rel="noreferrer">Broadcom Compatibility Guide</a> before a design decision. Server model,
-          firmware and exact adapter certification are not in RVTools and are not assessed here.
-        </Banner>
+        {hclLoaded.length > 0 ? (
+          <Banner>
+            The Broadcom Compatibility Guide lists uploaded under <Link to="/hcl">Administration › Update HCL</Link> ({hclLoaded.map((l) => `${l.title}, ${date(l.uploaded_at)}`).join("; ")})
+            decide the status of every server, CPU, adapter and GPU they match; anything they do not cover shows <b>No HCL Match</b> and keeps
+            VEAT's built-in rules. See the <a href="#" onClick={(e) => { e.preventDefault(); setTab("hcl"); }}>Compatibility Guide</a> tab.
+          </Banner>
+        ) : (
+          <Banner>
+            <b>Verified</b> entries were checked against the cited Broadcom source when the reference pack was built; <b>indicative</b> entries are
+            best knowledge and must be confirmed in the{" "}
+            <a href={data.sources.bcg} target="_blank" rel="noreferrer">Broadcom Compatibility Guide</a> before a design decision. Upload the guide's
+            Servers, CPU Series, IO Devices and GPUs exports under <Link to="/hcl">Administration › Update HCL</Link> to check server models and
+            adapters too.
+          </Banner>
+        )}
         <div>
           <Tabs value={tab} onChange={setTab} tabs={[
+            ...(hclLoaded.length ? [{ key: "hcl" as Tab, label: "Compatibility Guide", count: data.hcl.servers.length + data.hcl.devices.length + data.hcl.gpus.length }] : []),
             { key: "cpu", label: "CPUs", count: data.cpus.length }, { key: "devices", label: "I/O devices", count: data.devices.length },
             { key: "esx", label: "ESXi upgrade path", count: data.esx.length }, { key: "guests", label: "Guest OS", count: data.guests.length },
             { key: "hw", label: "Virtual hardware" }, { key: "findings", label: "Findings" }]} />
+          {tab === "hcl" && <HclTab h={data.hcl} target={target} />}
           {tab === "cpu" && (
             <div className="card">
               <DataTable rows={data.cpus} rowKey={(r) => r.cpu_model} csv="compatibility-cpus" search maxHeight={MAX_H} cols={[
@@ -102,6 +195,7 @@ function CompatibilityBody() {
                 { key: "hosts", label: "Hosts", num: true, render: (r) => int(r.hosts) },
                 { key: "cores", label: "Cores", num: true, render: (r) => int(r.cores) },
                 { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
+                ...(hclLoaded.length ? [{ key: "hcl", label: "HCL", value: (r: Row) => r.hcl ?? "", render: (r: Row) => (r.hcl ? <Badge status={r.hcl} /> : <span className="muted">–</span>) }] : []),
                 ...versionCols(versions, target),
               ]} />
             </div>

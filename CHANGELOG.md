@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.7.0
+
+**Administration › Update HCL (offline Broadcom Compatibility Guide data)**
+
+* A new page under Administration takes the Broadcom Compatibility Guide's own *Export to CSV* for four categories:
+  **Systems / Servers**, **CPU Series**, **IO Devices** and **GPUs**. There is one upload per category, and an upload
+  replaces that category for every project. Each category shows its entries, releases, file and upload time; the
+  uploaded lists can be searched and filtered by release, with CSV export. Remove a list to go back to the built-in
+  rules.
+* The file is read as the guide writes it: an unquoted header, quoted values with unescaped quotes, list values on
+  separate lines, and every comma inside a value written as a line break (so "Gold 6100/5100, Silver 4100" arrives on
+  two lines and is put back together). A file re-saved by a spreadsheet works too. A file uploaded under the wrong
+  category is refused with the right one named.
+* A fresh install starts with no lists. `examples/hcl/` holds today's exports for ESXi 9.1 and 9.0 to upload.
+
+**The Compatibility Guide decides**
+
+* **Servers**: matched on vendor (Dell Inc. = Dell, HP = Hewlett Packard Enterprise, Fujitsu = Fsas Technologies …),
+  model (Lenovo machine types and Cisco UCSC-/UCSB- naming normalised) and the host's CPU series, because the guide
+  certifies a model per CPU series.
+* **CPUs**: the host CPU model is mapped to its CPU series from the model number (Gold 6338 → Gold 6300/5300 Ice Lake,
+  Gold 6348H → Cooper Lake, EPYC 7402 → 7002 series, Xeon 6787P → 6500P/6700P, E-2288G → E-2200 8-core …). A matched
+  CPU sets the host's CPU support everywhere (topology colours, compatibility, readiness, capacity, sizing); a server
+  listed with the "VCF Supported. Confirm w/Vendor" note (KB 428874) is *deprecated*: supported, confirm with the vendor.
+* **I/O devices**: HBAs by their model (vHBA Model) and NICs by theirs (the vNIC Model column that VEAT Collector
+  writes; RVTools has none), first by exact name, then by model code (X710, E810, BCM57414, QLE2692, ConnectX-5 …),
+  only against network rows for NICs and storage rows for HBAs. A matched adapter no longer gets the driver-name rules.
+* **GPUs**: through the vGPU profiles of VM classes (grid_a100-8c → A100), with the Supervisors whose namespaces use them.
+* Anything a list does not cover is reported as **No HCL Match** (review) and keeps VEAT's built-in rules.
+* 11 new rules (116 in total): server, adapter and GPU not listed for the target release (Compatibility) and for ESXi
+  9.1 (VCF 9.1 readiness: server and adapter *blocker*, GPU *remediate*); server certified with a confirm-with-vendor
+  note (*review*); No HCL Match for servers, CPUs, adapters and GPUs (*review*).
+* **Compatibility**: a *Compatibility Guide* tab (servers, CPUs, I/O devices, GPUs, each with its guide entry, how it
+  matched and its status for the target and for VCF 9.1); the CPU tab shows the HCL status, and the guide sets the
+  per-release columns it covers.
+* **Reports**: workbook sheets *HCL servers* and *HCL IO devices*; bundle CSV files `hcl-servers`, `hcl-cpus`,
+  `hcl-io-devices`, `hcl-gpus` when the lists are loaded.
+* Projects are re-analysed the next time they are opened after a list is uploaded, replaced or removed.
+
+**Other**
+
+* vNIC accepts a `Model` column (also `NIC Model`, `Device Model`); the demo generator writes it in `--collector` mode.
+
+**Upgrade**: `sudo ./install.sh --upgrade` from the new folder (`--offline` without internet). Projects are re-analysed
+the first time they are opened. Upload the lists under Administration › Update HCL.
+
 ## 1.6.0
 
 **vSphere Supervisors and NSX VPCs (VEAT Collector 1.3 exports)**

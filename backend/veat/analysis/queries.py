@@ -9,7 +9,7 @@ from typing import Any
 import duckdb
 
 from ..store import one, rows
-from . import refdata, supervisor
+from . import hcl, refdata, supervisor
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -281,6 +281,58 @@ def _status_matrix(entries: list[dict], text: str, versions: list[str], default:
     return None, {v: "unknown" if default == "unknown" else "not_assessed" for v in versions}
 
 
+def _hcl_covered() -> dict[str, set[str]]:
+    """Releases each uploaded list covers ("9.0", "9.1"), keyed by the basis of a CPU decision."""
+    out: dict[str, set[str]] = {}
+    for cat in ("server", "cpu"):
+        d = hcl.load(cat)
+        if d:
+            out[cat] = {k for k in (hcl.release_key(x) for x in d.get("releases", [])) if k}
+    return out
+
+
+def hcl_view(cur: Cur) -> dict[str, Any]:
+    """What the uploaded Compatibility Guide lists say about this project's hardware (Compatibility › HCL)."""
+    lists = hcl.summaries()
+    if not any(x["loaded"] for x in lists):
+        return {"lists": lists, "servers": [], "cpus": [], "devices": [], "gpus": [], "summary": {}}
+    servers = rows(cur, """
+        SELECT vendor, model, cpu_model, any_value(cpu_series) AS cpu_series, any_value(server_partner) AS hcl_partner,
+               any_value(server_model) AS hcl_model, any_value(server_releases) AS releases, any_value(server_note) AS note,
+               any_value(server_status) AS status, any_value(server_status_vcf) AS status_vcf, any_value(server_detail) AS detail,
+               count(*) AS hosts, string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters
+        FROM hcl_host WHERE server_status IS NOT NULL GROUP BY 1, 2, 3
+        ORDER BY CASE any_value(server_status_vcf) WHEN 'not_listed' THEN 0 WHEN 'no_match' THEN 1 WHEN 'confirm' THEN 2 ELSE 3 END, hosts DESC""")
+    cpus = rows(cur, """
+        SELECT cpu_model, any_value(cpu_series) AS cpu_series, any_value(cpu_releases) AS releases, any_value(cpu_basis) AS basis,
+               any_value(cpu_hcl_status) AS status, any_value(cpu_hcl_status_vcf) AS status_vcf, count(*) AS hosts,
+               string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters
+        FROM hcl_host WHERE cpu_hcl_status IS NOT NULL GROUP BY 1
+        ORDER BY CASE any_value(cpu_hcl_status_vcf) WHEN 'not_listed' THEN 0 WHEN 'no_match' THEN 1 ELSE 2 END, hosts DESC""")
+    devices = rows(cur, """
+        SELECT kind, model, string_agg(DISTINCT driver, ', ') AS drivers, any_value(hcl_brand) AS hcl_brand, any_value(hcl_model) AS hcl_model,
+               any_value(hcl_type) AS hcl_type, any_value(match) AS match, any_value(candidates) AS candidates, bool_or(restricted) AS restricted,
+               any_value(releases) AS releases, any_value(status) AS status, any_value(status_vcf) AS status_vcf, count(*) AS devices,
+               count(DISTINCT (source_id, host)) AS hosts, string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters
+        FROM hcl_device GROUP BY 1, 2
+        ORDER BY CASE any_value(status_vcf) WHEN 'not_listed' THEN 0 WHEN 'no_match' THEN 1 ELSE 2 END, hosts DESC""")
+    gpus = rows(cur, """
+        SELECT profile, gpu, string_agg(DISTINCT vm_class, ', ') AS vm_classes, any_value(hcl_model) AS hcl_model, any_value(releases) AS releases,
+               any_value(status) AS status, any_value(status_vcf) AS status_vcf, flatten(list(supervisors)) AS supervisors
+        FROM hcl_gpu GROUP BY 1, 2 ORDER BY 1""")
+    for g in gpus:
+        g["supervisors"] = sorted(set(g["supervisors"] or []))
+
+    def count(items: list[dict[str, Any]], key: str = "status_vcf") -> dict[str, int]:
+        out: dict[str, int] = {}
+        for it in items:
+            n = it.get("hosts") or 1
+            out[it[key]] = out.get(it[key], 0) + n
+        return out
+    return {"lists": lists, "servers": servers, "cpus": cpus, "devices": devices, "gpus": gpus,
+            "summary": {"servers": count(servers), "cpus": count(cpus), "devices": count(devices), "gpus": count(gpus)}}
+
+
 def compatibility(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
     """Compatibility matrix across every vSphere release known to the reference pack."""
     pack = refdata.load()
@@ -292,11 +344,27 @@ def compatibility(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
                string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters,
                string_agg(DISTINCT vendor || ' ' || model, ', ') AS hardware
         FROM host_x GROUP BY 1 ORDER BY hosts DESC""")
+    hcl_cpu = {r["cpu_model"]: r for r in rows(cur, """
+        SELECT cpu_model, any_value(cpu_series) AS series, any_value(cpu_releases) AS releases, any_value(cpu_basis) AS basis,
+               any_value(cpu_hcl_status) AS status FROM hcl_host WHERE cpu_hcl_status IS NOT NULL GROUP BY 1""")}
+    covered = _hcl_covered()
     for c in cpus:
         ref, status = _status_matrix(pack["cpu"], c["cpu_model"] or "", versions, "unknown")
         c.update(status=status, family=ref["family"] if ref else None, codename=ref["codename"] if ref else None,
                  confidence=ref.get("confidence") if ref else None, note=ref.get("note") if ref else
                  "Not in the reference data: check the Broadcom Compatibility Guide.")
+        h = hcl_cpu.get(c["cpu_model"])
+        c["hcl"] = h["status"] if h else None
+        if h and h["status"] != "no_match":
+            # The Compatibility Guide decides for the releases its uploaded list covers.
+            listed = {hcl.release_key(x) for x in (h["releases"] or "").split(", ")}
+            for v in versions:
+                if v in covered.get(h["basis"], set()):
+                    status[v] = "supported" if v in listed else "not_supported"
+            c.update(family=h["series"], codename=None, confidence="hcl", hcl_series=h["series"], hcl_releases=h["releases"],
+                     hcl_versions=sorted(covered.get(h["basis"], set())),
+                     note=f"Broadcom Compatibility Guide ({'Systems / Servers' if h['basis'] == 'server' else 'CPU Series'} list): "
+                          f"listed for {h['releases'] or 'no release'}.")
 
     devices = rows(cur, """
         SELECT driver, kind, count(*) AS devices, count(DISTINCT (source_id, host)) AS hosts,
@@ -338,7 +406,7 @@ def compatibility(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
             "device_hosts": one(cur, """SELECT count(DISTINCT (f.source_id, f.host)) AS n FROM finding f WHERE f.rule_id = 'HW-DRV-UNSUPPORTED'""")["n"],
             "guests": {r["status"]: r["n"] for r in rows(cur, "SELECT guest_status AS status, count(*) AS n FROM vm_x WHERE NOT template GROUP BY 1")},
         },
-        "cpus": cpus, "devices": devices, "guests": guests, "esx": esx,
+        "cpus": cpus, "devices": devices, "guests": guests, "esx": esx, "hcl": hcl_view(cur),
         "hw_versions": rows(cur, "SELECT hw_version AS hw, count(*) AS vms FROM vm_x WHERE NOT template AND hw_version IS NOT NULL GROUP BY 1 ORDER BY 1 DESC"),
         "sources": pack.get("sources", {}),
     }

@@ -28,6 +28,7 @@ const Report = lazy(() => import("./pages/Report"));
 const ProjectSettings = lazy(() => import("./pages/ProjectSettings"));
 const System = lazy(() => import("./pages/System"));
 const Cores = lazy(() => import("./pages/Cores"));
+const Hcl = lazy(() => import("./pages/Hcl"));
 
 export interface AuthState {
   setup_required: boolean;
@@ -61,6 +62,7 @@ export function App() {
             <Route path="/projects" element={<Projects />} />
             <Route path="/cores" element={<Cores />} />
             <Route path="/system" element={<System />} />
+            <Route path="/hcl" element={<Hcl />} />
           </Route>
           <Route path="/p/:pid" element={<ProjectShell />}>
             <Route index element={<Navigate to="overview" replace />} />

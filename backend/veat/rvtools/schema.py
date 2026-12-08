@@ -385,6 +385,7 @@ mac; s; MAC
 switch; s; Switch
 uplink_port; s; Uplink port
 pci; s; PCI
+model; s; Model|NIC Model|Device Model
 """),
     _tab("vSwitch", "vswitch", """
 host; s; Host

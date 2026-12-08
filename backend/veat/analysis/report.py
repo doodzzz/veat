@@ -127,6 +127,20 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
     book.table("Device compatibility", ["Driver", "Kind", "Device family", "Devices", "Hosts", "Clusters"] + [f"vSphere {v}" for v in versions] + ["Confidence", "Note"],
                ([d["driver"], d["kind"], d["family"] or d["models"], d["devices"], d["hosts"], d["clusters"]] + [d["status"][v] for v in versions]
                 + [d["confidence"], d["note"]] for d in compat["devices"]), [16, 7, 40, 9, 7, 34] + [14] * len(versions) + [12, 70])
+    hv = compat.get("hcl") or {}
+    lab = {"listed": "Listed", "confirm": "Listed, confirm with vendor", "not_listed": "Not listed", "no_match": "No HCL Match"}
+    if hv.get("servers"):
+        book.table("HCL servers", ["Vendor", "Model", "CPU", "CPU series", "Hosts", "Clusters", "HCL model", "Listed for", "Note",
+                                   f"vSphere {compat['target']}", "VCF 9.1", "Detail"],
+                   ([x["vendor"], x["model"], x["cpu_model"], x["cpu_series"], x["hosts"], x["clusters"], x["hcl_model"], x["releases"],
+                     x["note"], lab.get(x["status"], x["status"]), lab.get(x["status_vcf"], x["status_vcf"]), x["detail"]] for x in hv["servers"]),
+                   [16, 26, 40, 44, 7, 30, 26, 22, 30, 16, 16, 60])
+    if hv.get("devices"):
+        book.table("HCL IO devices", ["Kind", "Model", "Drivers", "Devices", "Hosts", "HCL brand", "HCL model", "Matched by", "Listed for",
+                                      f"vSphere {compat['target']}", "VCF 9.1"],
+                   ([x["kind"], x["model"], x["drivers"], x["devices"], x["hosts"], x["hcl_brand"], x["hcl_model"], x["match"], x["releases"],
+                     lab.get(x["status"], x["status"]), lab.get(x["status_vcf"], x["status_vcf"])] for x in hv["devices"]),
+                   [7, 48, 14, 9, 7, 20, 48, 22, 22, 16, 16])
     book.table("Guest OS", ["Guest OS", "VMs", "Powered on", "Vendor end of support"] + [f"vSphere {v}" for v in versions],
                ([g["os"], g["vms"], g["vms_on"], g["vendor_eol"]] + [g["status"][v] for v in versions] for g in compat["guests"]),
                [50, 8, 11, 20] + [14] * len(versions))

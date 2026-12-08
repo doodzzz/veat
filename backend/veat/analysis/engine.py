@@ -9,13 +9,13 @@ from typing import Any
 import duckdb
 
 from ..rvtools.importer import ensure_schema
-from . import derive, network, readiness, refdata, roles, rules, supervisor, vcd
+from . import derive, hcl, hclmatch, network, readiness, refdata, roles, rules, supervisor, vcd
 from . import settings as settings_mod
 
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 4
+ENGINE_VERSION = 5
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (
@@ -51,6 +51,7 @@ def analyze(cur: duckdb.DuckDBPyConnection, stored_settings: dict[str, Any] | No
     network.build(cur)
     vcd.build(cur)
     supervisor.build(cur)
+    hcl_info = hclmatch.build(cur, s["target_version"], hcl.release_key(s["vcf_release"]) or "9.1")
     cur.execute(_FINDING_DDL)
     roles.ensure(cur)
 
@@ -74,6 +75,8 @@ def analyze(cur: duckdb.DuckDBPyConnection, stored_settings: dict[str, Any] | No
     stats["refpack"] = refdata.load()["version"]
     stats["target_version"] = s["target_version"]
     stats["engine"] = ENGINE_VERSION
+    stats["hcl"] = hcl.stamp()
+    stats["hcl_loaded"] = hcl_info["loaded"]
     stats["analysed_at"] = round(time.time(), 3)        # identifies this run (core calculation snapshots)
     return stats
 
