@@ -6,7 +6,7 @@ import { NeedsData } from "../components/Layout";
 import { RoleTags } from "../components/roles";
 import { SupervisorChips } from "../components/supervisor";
 import { Badge, Drawer, ErrorBox, Loading, PageHead, Segmented, label, tone, toneColor, useTip } from "../components/ui";
-import { date, gib, int, pct, plural, ratio, speed } from "../format";
+import { date, gib, int, mib, pct, plural, ratio, speed } from "../format";
 import { usePid, useProject, useView } from "../hooks";
 
 type Mode = "readiness" | "compat" | "cpu" | "mem" | "esx";
@@ -54,7 +54,10 @@ function HostDetail({ host, pid, onClose }: { host: Row; pid: string; onClose: (
         <div>VMs powered on</div><div>{int(host.vms_on)} of {int(host.vms_all)} · {int(host.vcpus_on)} vCPU ({ratio(host.vcpu_ratio)})</div>
         <div>ESXi</div><div>{host.esx_label} <span className="muted">build {host.esx_build}</span>
           {host.esx_eogs && <div className="muted">End of general support {date(host.esx_eogs)}</div>}</div>
-        <div>Uplinks</div><div>{host.nics} NICs · {host.nics_10g} at 10 GbE+ · fastest {speed(host.max_nic_mbps)}</div>
+        <div>Uplinks</div><div>{host.nics} NICs · {host.nics_10g} at 10 GbE+ · fastest {speed(host.max_nic_mbps)}
+          <div className="muted">{host.nic_models || host.nic_drivers}</div></div>
+        {host.gpus > 0 && <><div>GPUs</div><div>{host.gpus} × {host.gpu_models}
+          <div className="muted">{host.gpu_modes} · {mib(host.gpu_memory_mib)} · {int(host.gpu_vms)} VMs</div></div></>}
         <div>Virtual switches</div><div>{host.vds_count} distributed · {host.vss_count} standard</div>
         <div>Uptime</div><div>{int(host.uptime_days)} days</div>
         <div>Findings</div><div>{int(host.critical)} critical · {int(host.high)} high · {int(host.blockers)} VCF blockers</div>

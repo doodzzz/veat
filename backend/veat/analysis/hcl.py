@@ -54,7 +54,12 @@ CATEGORIES: dict[str, dict[str, Any]] = {
         "title": "IO Devices", "program": "io",
         "required": ("brand name", "model", "device type", "supported releases"),
         "fields": {"brand name": ("brand", "one"), "model": ("model", "one"), "device type": ("device_type", "list"),
-                   "supported releases": ("releases", "list"), "_": ("restricted", "flag")},
+                   "supported releases": ("releases", "list"), "_": ("restricted", "flag"),
+                   # Optional: the site's export has no PCI IDs, but a file that adds them is matched by ID.
+                   **{h: ("vid", "one") for h in ("vid", "vendor id")},
+                   **{h: ("did", "one") for h in ("did", "device id")},
+                   **{h: ("svid", "one") for h in ("svid", "subvendor id", "sub vendor id", "subsystem vendor id")},
+                   **{h: ("ssid", "one") for h in ("ssid", "subsystem id", "subdevice id", "sub device id", "subsystem device id")}},
         "key": ("brand", "model"),
     },
     "gpu": {
@@ -141,6 +146,12 @@ def _one(value: str) -> str:
     return re.sub(r"\s+", " ", ", ".join(_lines(value))).strip()
 
 
+def pci_id(value: str | None) -> str:
+    """A PCI vendor/device ID as 4 lower-case hex digits ("0x8086" -> "8086", "A54" -> "0a54"); "" when not one."""
+    v = re.sub(r"^0x", "", (value or "").strip().lower())
+    return v.zfill(4) if re.fullmatch(r"[0-9a-f]{1,4}", v) else ""
+
+
 def release_key(label: str) -> str | None:
     """"ESXi 8.0 U3" -> "8.0"."""
     m = _RELEASE.search(label or "")
@@ -183,6 +194,10 @@ def parse(raw: bytes, category: str) -> list[dict[str, Any]]:
             name, kind = f
             r[name] = _lines(v) if kind == "list" else bool(_one(v)) if kind == "flag" else _one(v)
         r["releases"] = [x for x in r.get("releases", []) if release_key(x)]
+        if category == "io":
+            ids = [pci_id(r.pop(k, "")) for k in ("vid", "did", "svid", "ssid")]
+            if ids[0] and ids[1]:
+                r["ids"] = [":".join(ids)]
         key = tuple(r.get(k) or "" for k in spec["key"])
         if not any(key):
             continue
@@ -193,6 +208,8 @@ def parse(raw: bytes, category: str) -> list[dict[str, Any]]:
                     first[name] = list(dict.fromkeys(first.get(name, []) + r.get(name, [])))
                 elif kind == "flag":
                     first[name] = bool(first.get(name)) or bool(r.get(name))
+            if r.get("ids"):
+                first["ids"] = list(dict.fromkeys(first.get("ids", []) + r["ids"]))
             continue
         seen[key] = r
         rows.append(r)

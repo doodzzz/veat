@@ -21,7 +21,7 @@ _CLUSTER_COLS = """
     c.esx_versions, c.esx_builds, c.cpu_models, c.cpu_families, c.hardware, c.ha_enabled, c.admission_control,
     c.drs_enabled, c.drs_behavior, c.datastores, c.ds_types, c.ds_used_pct,
     round(c.ds_capacity_mib / 1048576, 2) AS ds_capacity_tib, round(c.ds_used_mib / 1048576, 2) AS ds_used_tib,
-    c.min_vds, c.max_vss, c.max_nic_mbps, r.verdict, r.blockers, r.vm_blockers, r.remediations, r.reviews,
+    c.min_vds, c.max_vss, c.max_nic_mbps, c.gpus, c.gpu_hosts, c.gpu_models, r.verdict, r.blockers, r.vm_blockers, r.remediations, r.reviews,
     coalesce(ct.tags, []::VARCHAR[]) AS tags
 """
 _CLUSTER_FROM = ("FROM cluster_x c LEFT JOIN cluster_readiness r ON r.source_id = c.source_id AND r.cluster = c.cluster "
@@ -118,6 +118,7 @@ def topology(cur: Cur) -> dict[str, Any]:
                    h.cpu_family, h.cpu_codename, h.cpu_status, h.cpu_status_vcf, h.num_cpu AS sockets, h.num_cores AS cores,
                    h.memory_gib, h.cpu_usage_pct, h.memory_usage_pct, h.vms_on, h.vms_all, h.vcpus_on, h.vcpu_ratio,
                    h.esx_label, h.esx_major, h.esx_build, h.esx_eogs, h.maintenance_mode, h.nics, h.nics_10g, h.max_nic_mbps,
+                   h.nic_drivers, h.nic_models, h.hba_drivers, h.gpus, h.gpu_models, h.gpu_modes, h.gpu_memory_mib, h.gpu_vms,
                    h.vds_count, h.vss_count, h.uptime_days, r.verdict, r.blockers, r.remediations, r.reviews,
                    coalesce(f.critical, 0) AS critical, coalesce(f.high, 0) AS high
             FROM host_x h
@@ -141,8 +142,8 @@ def cluster_detail(cur: Cur, source_id: int, cluster: str) -> dict[str, Any] | N
         "hosts": rows(cur, """
             SELECT h.host, h.vendor, h.model, h.cpu_model, h.cpu_family, h.cpu_status, h.cpu_status_vcf, h.num_cpu AS sockets,
                    h.num_cores AS cores, h.memory_gib, h.cpu_usage_pct, h.memory_usage_pct, h.vms_on, h.vcpus_on, h.esx_label,
-                   h.esx_build, h.maintenance_mode, h.nics, h.nics_10g, h.max_nic_mbps, h.nic_drivers, h.hba_drivers,
-                   h.uptime_days, r.verdict
+                   h.esx_build, h.maintenance_mode, h.nics, h.nics_10g, h.max_nic_mbps, h.nic_drivers, h.nic_models, h.hba_drivers,
+                   h.gpus, h.gpu_models, h.gpu_modes, h.uptime_days, r.verdict
             FROM host_x h LEFT JOIN host_readiness r ON r.source_id = h.source_id AND r.host = h.host
             WHERE h.source_id = ? AND h.cluster = ? ORDER BY h.host""", p),
         "datastores": rows(cur, """
@@ -171,7 +172,69 @@ def cluster_detail(cur: Cur, source_id: int, cluster: str) -> dict[str, Any] | N
                    round(coalesce(sum(in_use_mib), 0) / 1048576, 2) AS in_use_tib
             FROM vm_x WHERE source_id = ? AND cluster = ?""", p),
         "os": rows(cur, "SELECT os_family AS name, count(*) AS n FROM vm_x WHERE source_id = ? AND cluster = ? AND NOT template GROUP BY 1 ORDER BY n DESC", p),
+        "adapters": rows(cur, """
+            SELECT 'NIC' AS kind, host, device, driver, model, vendor, pci_ids, pci, speed_mbps, switch,
+                   hcl_status, hcl_status_vcf, hcl_model, hcl_releases, hcl_match
+            FROM host_nic_x WHERE source_id = $1 AND cluster = $2
+            UNION ALL
+            SELECT 'HBA', host, device, driver, model, NULL, NULL, pci, NULL, hba_type,
+                   hcl_status, hcl_status_vcf, hcl_model, hcl_releases, hcl_match
+            FROM host_hba_x WHERE source_id = $1 AND cluster = $2
+            ORDER BY host, kind DESC, device""", p),
+        "gpus": rows(cur, """
+            SELECT host, pci, model, vendor, pci_ids, mode, graphics_type, configured_type, memory_mib, pt_enabled, pt_active,
+                   sriov_vfs, num_vms, vms, assignment_policy, host_vgpu_profiles,
+                   hcl_status, hcl_status_vcf, hcl_model, hcl_releases, hcl_match
+            FROM host_gpu_x WHERE source_id = ? AND cluster = ? ORDER BY host, pci""", p),
     }
+
+
+_GPU_STATUS_ORDER = "CASE any_value(hcl_status_vcf) WHEN 'not_listed' THEN 0 WHEN 'no_match' THEN 1 WHEN 'listed' THEN 3 ELSE 2 END"
+
+
+def gpus(cur: Cur) -> dict[str, Any]:
+    """Explore › GPUs: the physical GPUs of the hosts and the GPU devices of the VMs (VEAT Collector 1.6+)."""
+    summary = one(cur, """
+        SELECT (SELECT count(*) FROM host_gpu_x) AS gpus,
+               (SELECT count(DISTINCT (source_id, host)) FROM host_gpu_x) AS hosts,
+               (SELECT count(DISTINCT (source_id, cluster)) FROM host_gpu_x) AS clusters,
+               (SELECT round(coalesce(sum(memory_mib), 0) / 1024) FROM host_gpu_x) AS memory_gib,
+               (SELECT count(*) FROM host_gpu_x WHERE mode = 'vGPU') AS vgpu_gpus,
+               (SELECT count(*) FROM host_gpu_x WHERE mode = 'DirectPath I/O') AS passthrough_gpus,
+               (SELECT count(*) FROM host_gpu_x WHERE mode = 'Not in use') AS idle_gpus,
+               (SELECT count(DISTINCT (source_id, coalesce(vm_uuid, vm))) FROM vm_gpu_x) AS vms,
+               (SELECT count(DISTINCT (source_id, coalesce(vm_uuid, vm))) FROM vm_gpu_x WHERE is_on) AS vms_on,
+               (SELECT count(*) FROM vm_gpu_x) AS vm_devices,
+               (SELECT count(DISTINCT (source_id, coalesce(vm_uuid, vm))) FROM vm_gpu_x
+                 WHERE gpu_type IN ('DirectPath I/O', 'Dynamic DirectPath I/O')
+                    OR (gpu_type = 'vGPU' AND NOT coalesce(vmotion_supported, false))) AS vms_pinned""")
+    models = rows(cur, f"""
+        SELECT model, any_value(vendor) AS vendor, any_value(vid) || ':' || any_value(did) AS ids, count(*) AS gpus,
+               count(DISTINCT (source_id, host)) AS hosts, string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters,
+               string_agg(DISTINCT mode, ', ' ORDER BY mode) AS modes, round(sum(memory_mib) / 1024) AS memory_gib,
+               sum(coalesce(num_vms, 0)) AS vms, any_value(hcl_model) AS hcl_model, any_value(hcl_releases) AS hcl_releases,
+               any_value(hcl_match) AS hcl_match, any_value(hcl_status) AS hcl_status, any_value(hcl_status_vcf) AS hcl_status_vcf
+        FROM host_gpu_x GROUP BY model ORDER BY {_GPU_STATUS_ORDER}, gpus DESC""")
+    hosts = rows(cur, """
+        SELECT source_id, datacenter, cluster, host, pci, model, vendor, pci_ids, mode, graphics_type, configured_type, memory_mib,
+               pt_capable, pt_enabled, pt_active, sriov_vfs, num_vms, vms, assignment_policy, host_vgpu_profiles,
+               hcl_status, hcl_status_vcf, hcl_model, hcl_releases, hcl_match
+        FROM host_gpu_x ORDER BY datacenter, cluster, host, pci""")
+    vms = rows(cur, """
+        SELECT source_id, vm, powerstate, is_on, cluster, host, device, gpu_type, vgpu_profile, model, vendor, vid, did, pci,
+               custom_label, vmotion_supported, renderer_3d, graphics_memory_mib, coalesce(os_tools, os_config) AS os,
+               hcl_status, hcl_status_vcf, hcl_model
+        FROM vm_gpu_x ORDER BY vm, device""")
+    types = rows(cur, """
+        SELECT gpu_type AS name, count(*) AS devices, count(DISTINCT (source_id, coalesce(vm_uuid, vm))) AS vms
+        FROM vm_gpu_x GROUP BY 1 ORDER BY devices DESC""")
+    profiles = rows(cur, """
+        SELECT vgpu_profile AS profile, count(*) AS devices, count(DISTINCT (source_id, coalesce(vm_uuid, vm))) AS vms,
+               count(*) FILTER (WHERE is_on) AS running, bool_and(coalesce(vmotion_supported, false)) AS vmotion,
+               string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters
+        FROM vm_gpu_x WHERE coalesce(vgpu_profile, '') <> '' GROUP BY 1 ORDER BY vms DESC""")
+    return {"summary": summary, "models": models, "hosts": hosts, "vms": vms, "types": types, "profiles": profiles,
+            "hcl_loaded": hcl.load("gpu") is not None}
 
 
 def capacity(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
@@ -295,7 +358,7 @@ def hcl_view(cur: Cur) -> dict[str, Any]:
     """What the uploaded Compatibility Guide lists say about this project's hardware (Compatibility › HCL)."""
     lists = hcl.summaries()
     if not any(x["loaded"] for x in lists):
-        return {"lists": lists, "servers": [], "cpus": [], "devices": [], "gpus": [], "summary": {}}
+        return {"lists": lists, "servers": [], "cpus": [], "devices": [], "gpus": [], "host_gpus": [], "summary": {}}
     servers = rows(cur, """
         SELECT vendor, model, cpu_model, any_value(cpu_series) AS cpu_series, any_value(server_partner) AS hcl_partner,
                any_value(server_model) AS hcl_model, any_value(server_releases) AS releases, any_value(server_note) AS note,
@@ -310,7 +373,8 @@ def hcl_view(cur: Cur) -> dict[str, Any]:
         FROM hcl_host WHERE cpu_hcl_status IS NOT NULL GROUP BY 1
         ORDER BY CASE any_value(cpu_hcl_status_vcf) WHEN 'not_listed' THEN 0 WHEN 'no_match' THEN 1 ELSE 2 END, hosts DESC""")
     devices = rows(cur, """
-        SELECT kind, model, string_agg(DISTINCT driver, ', ') AS drivers, any_value(hcl_brand) AS hcl_brand, any_value(hcl_model) AS hcl_model,
+        SELECT kind, model, any_value(vendor) AS vendor, string_agg(DISTINCT pci_ids, ', ') AS pci_ids,
+               string_agg(DISTINCT driver, ', ') AS drivers, any_value(hcl_brand) AS hcl_brand, any_value(hcl_model) AS hcl_model,
                any_value(hcl_type) AS hcl_type, any_value(match) AS match, any_value(candidates) AS candidates, bool_or(restricted) AS restricted,
                any_value(releases) AS releases, any_value(status) AS status, any_value(status_vcf) AS status_vcf, count(*) AS devices,
                count(DISTINCT (source_id, host)) AS hosts, string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters
@@ -322,6 +386,14 @@ def hcl_view(cur: Cur) -> dict[str, Any]:
         FROM hcl_gpu GROUP BY 1, 2 ORDER BY 1""")
     for g in gpus:
         g["supervisors"] = sorted(set(g["supervisors"] or []))
+    host_gpus = rows(cur, """
+        SELECT model, any_value(vendor) AS vendor, string_agg(DISTINCT pci_ids, ', ') AS pci_ids, count(*) AS gpus,
+               count(DISTINCT (source_id, host)) AS hosts, string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters,
+               string_agg(DISTINCT mode, ', ' ORDER BY mode) AS modes, any_value(hcl_model) AS hcl_model,
+               any_value(hcl_releases) AS releases, any_value(hcl_match) AS match,
+               any_value(hcl_status) AS status, any_value(hcl_status_vcf) AS status_vcf
+        FROM host_gpu_x WHERE hcl_status IS NOT NULL GROUP BY model
+        ORDER BY CASE any_value(hcl_status_vcf) WHEN 'not_listed' THEN 0 WHEN 'no_match' THEN 1 ELSE 2 END, hosts DESC""")
 
     def count(items: list[dict[str, Any]], key: str = "status_vcf") -> dict[str, int]:
         out: dict[str, int] = {}
@@ -329,8 +401,9 @@ def hcl_view(cur: Cur) -> dict[str, Any]:
             n = it.get("hosts") or 1
             out[it[key]] = out.get(it[key], 0) + n
         return out
-    return {"lists": lists, "servers": servers, "cpus": cpus, "devices": devices, "gpus": gpus,
-            "summary": {"servers": count(servers), "cpus": count(cpus), "devices": count(devices), "gpus": count(gpus)}}
+    return {"lists": lists, "servers": servers, "cpus": cpus, "devices": devices, "gpus": gpus, "host_gpus": host_gpus,
+            "summary": {"servers": count(servers), "cpus": count(cpus), "devices": count(devices), "gpus": count(gpus),
+                        "host_gpus": count(host_gpus)}}
 
 
 def compatibility(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
@@ -370,7 +443,7 @@ def compatibility(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
         SELECT driver, kind, count(*) AS devices, count(DISTINCT (source_id, host)) AS hosts,
                string_agg(DISTINCT model, ', ') AS models, string_agg(DISTINCT cluster, ', ' ORDER BY cluster) AS clusters,
                max(speed_mbps) AS max_speed_mbps
-        FROM (SELECT source_id, host, coalesce(cluster, '(standalone)') AS cluster, driver, 'NIC' AS kind, NULL AS model, speed_mbps FROM host_nic
+        FROM (SELECT source_id, host, coalesce(cluster, '(standalone)') AS cluster, driver, 'NIC' AS kind, nullif(model, '') AS model, speed_mbps FROM host_nic
               UNION ALL
               SELECT source_id, host, coalesce(cluster, '(standalone)'), driver, 'HBA', model, NULL FROM host_hba)
         WHERE driver IS NOT NULL GROUP BY 1, 2 ORDER BY hosts DESC""")

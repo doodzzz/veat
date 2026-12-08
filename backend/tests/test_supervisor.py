@@ -25,7 +25,7 @@ def test_collector_sheets_are_imported(collector_export, vpc_export):
         con.execute("BEGIN")
         r = importer.import_file(con, path, path.name)
         con.execute("COMMIT")
-        assert r.rvtools_version == "VEAT-Collector 1.3.0"
+        assert r.rvtools_version == "VEAT-Collector 1.6.0"
         assert {k: r.tabs[k] for k in expect} == expect
         assert not r.missing_tabs
 

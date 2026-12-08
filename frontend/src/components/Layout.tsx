@@ -172,6 +172,9 @@ export function ProjectShell() {
                 {Boolean(project.stats.supervisors || project.stats.vpcs) && (
                   <Item to={`${base}/supervisors`} icon="namespace">Supervisors & VPCs</Item>
                 )}
+                {Boolean(project.stats.gpus || project.stats.vm_gpus) && (
+                  <Item to={`${base}/gpus`} icon="gpu">GPUs</Item>
+                )}
                 <div className="nav-section">Analyse</div>
                 <Item to={`${base}/capacity`} icon="gauge">Capacity</Item>
                 <Item to={`${base}/compatibility`} icon="chip">Compatibility</Item>

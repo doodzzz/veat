@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.8.0
+
+**GPUs and the physical NICs from VEAT Collector 1.6**
+
+* **Import**: the two new VEAT Collector 1.6 sheets, **vHostGPU** (every physical GPU of every host: PCI address,
+  model, vendor, VID/DID/SVID/SSID, active and configured graphics type, memory, passthrough state, SR-IOV VFs, the VMs
+  on it, assignment policy and the host's vGPU profiles) and **vVMGPU** (every GPU device of every VM: vGPU with its
+  profile and vMotion support, DirectPath I/O, Dynamic DirectPath I/O, shared graphics/vSGA with renderer and 3D
+  memory), and the six new **vNIC** columns: the physical adapter's **Model**, **Vendor**, **VID**, **DID**, **SVID**,
+  **SSID**. RVTools exports have none of these and nothing changes for them.
+* **Explore › GPUs** (shown when an export has GPU data): physical GPUs, GPU memory, how the GPUs are used (vGPU,
+  shared graphics, DirectPath I/O, not in use), VMs with a GPU and those that cannot be live-migrated, the GPU models
+  with their Compatibility Guide status, every host GPU (click one for its details and the VMs on it), every VM GPU
+  device, and the vGPU profiles in use. The overview gets a GPUs tile.
+* **Inventory**: *Physical NICs* now shows the adapter model, vendor and PCI IDs (VID:DID SVID:SSID, plus each ID as
+  its own column) and the Compatibility Guide status for the target and for VCF 9.1; *Storage adapters* shows the
+  Compatibility Guide status too. New **GPUs** group with *Host GPUs* and *VM GPUs*. The hosts grid can show NIC
+  models, GPUs, GPU models and how they are used; clusters their GPUs; VMs their GPU.
+* **Cluster pages**: a *Physical adapters* card (every NIC and HBA of every host with model, vendor, PCI IDs, driver,
+  speed or type and HCL status) and a *GPUs* card; the hosts table shows each host's GPUs. The topology host drawer
+  shows the NIC models and the GPUs.
+* **Compatibility Guide matching**:
+  * NICs are matched by model and vendor. vSphere's own device names are matched to the guide's names without the
+    trademark signs and the leading vendor word ("Ethernet Controller X710 for 10GbE SFP+" = "Intel(R) Ethernet
+    Controller X710 for 10GbE SFP+"), and among several entries the chip vendor's own come before OEM-branded ones.
+  * The guide's IO Devices export has no PCI IDs. A list that adds VID, DID, SVID and SSID columns is matched by PCI
+    IDs first (exact, then any subsystem).
+  * Host GPUs are matched by PCI device ID against the GPUs list's Device ID column (the vendor ID must agree; where
+    one ID is listed for several models, the model name picks), else by the model in vSphere's device name
+    ("GA100 [A100 PCIe 80GB]" → A100). VM GPUs by device ID or vGPU profile.
+  * Compatibility › Compatibility Guide: the *GPUs* view now lists the hosts' physical GPUs; VM class vGPU profiles
+    have their own view. I/O devices show vendor and PCI IDs.
+* **Rules** (117 in total, 57 VCF 9.1 checks): the HCL GPU rules (not listed for the target, not listed for ESXi 9.1,
+  No HCL Match) now cover the hosts' physical GPUs. New **VM-GPU-PINNED** (health; VCF 9.1 *review*): a VM holding a
+  GPU through DirectPath I/O, or a vGPU without vMotion support, cannot be vMotioned, so every host remediation needs
+  it shut down.
+* **Reports**: workbook sheets *Host GPUs*, *VM GPUs*, *Physical NICs* and *HCL host GPUs*; *HCL IO devices* gains
+  vendor and PCI IDs. Bundle CSV files `gpus-hosts`, `gpus-vms`, `inventory-physical-nics` and `hcl-host-gpus`.
+* Projects are re-analysed when opened. Exports imported by an earlier release did not keep the GPU sheets or the new
+  vNIC columns: import the VEAT Collector 1.6 workbook again (re-importing a vCenter replaces its data).
+* The demo generator writes the VEAT Collector 1.6 layout with `--collector` / `--vpc`: NIC models and PCI IDs, A100
+  vGPU hosts, a VDI cluster on Tesla M10 vGPU with a few shared-graphics desktops, and T4 and K80 cards in DirectPath
+  I/O (`examples/demo-veat-collector-1500vms.xlsx` is regenerated).
+
 ## 1.7.0
 
 **Administration › Update HCL (offline Broadcom Compatibility Guide data)**

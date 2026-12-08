@@ -17,8 +17,10 @@ const FACETS: Record<string, string[]> = {
   partitions: ["cluster"],
   multipath: ["policy", "host"],
   vnics: ["adapter", "connected", "switch", "cluster"],
-  pnics: ["driver", "speed_mbps", "cluster"],
-  hbas: ["driver", "hba_type", "cluster"],
+  pnics: ["model", "driver", "speed_mbps", "hcl_status", "cluster"],
+  hbas: ["driver", "hba_type", "hcl_status", "cluster"],
+  host_gpus: ["model", "mode", "hcl_status", "cluster"],
+  vm_gpus: ["gpu_type", "vgpu_profile", "model", "vmotion_supported", "cluster"],
   dvports: ["switch"],
   vswitches: ["cluster"],
   vports: ["switch", "cluster"],
@@ -28,7 +30,7 @@ const FACETS: Record<string, string[]> = {
 
 // Inventory types that findings are raised against: [name column, finding object type].
 const FINDING_KEY: Record<string, [string, string]> = {
-  vms: ["vm", "vm"], hosts: ["host", "host"], clusters: ["cluster", "cluster"], datastores: ["name", "datastore"],
+  vms: ["vm", "vm"], hosts: ["host", "host"], clusters: ["cluster", "cluster"], datastores: ["name", "datastore"], vm_gpus: ["vm", "vm"],
 };
 
 /** Row detail: every field, plus the findings raised against the object. */
@@ -87,7 +89,7 @@ function InventoryBody() {
   const facets = [...new Set([...(FACETS[current.key] ?? []), ...Object.keys(preset)])];
   return (
     <div className="page">
-      <PageHead title="Inventory" sub="Every object from the imported RVTools tabs, enriched with the derived analysis columns. Use Columns to show more fields." />
+      <PageHead title="Inventory" sub="Every object from the imported export's tabs, enriched with the derived analysis columns. Use Columns to show more fields." />
       <div style={{ display: "grid", gridTemplateColumns: "190px minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
         <nav aria-label="Inventory types" className="card" style={{ padding: "8px 6px", position: "sticky", top: 0 }}>
           {groups.map((g) => (

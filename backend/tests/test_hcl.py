@@ -168,7 +168,7 @@ def test_the_hcl_decides(loaded, collector_file):
     # adapters the guide matched no longer get the driver-name rules; unmatched ones keep them
     dev = dict(con.execute("SELECT model, any_value(status_vcf) FROM hcl_device GROUP BY 1").fetchall())
     assert dev["MT27800 Family [ConnectX-5]"] == "listed" and dev["MT27520 Family [ConnectX-3 Pro]"] == "no_match"
-    assert dev["Intel(R) Ethernet Controller E810-XXV for SFP"] == "listed"
+    assert dev["Ethernet Controller E810-XXV for SFP"] == "listed"
     drv = {r[0] for r in con.execute("SELECT detail FROM finding WHERE rule_id = 'VCF-DRV-UNSUPPORTED'").fetchall()}
     assert drv and all("nmlx4_en" in d for d in drv)
     assert con.execute("SELECT status_vcf FROM hcl_gpu").fetchall() == [("listed",)]

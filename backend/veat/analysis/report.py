@@ -136,11 +136,17 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                      x["note"], lab.get(x["status"], x["status"]), lab.get(x["status_vcf"], x["status_vcf"]), x["detail"]] for x in hv["servers"]),
                    [16, 26, 40, 44, 7, 30, 26, 22, 30, 16, 16, 60])
     if hv.get("devices"):
-        book.table("HCL IO devices", ["Kind", "Model", "Drivers", "Devices", "Hosts", "HCL brand", "HCL model", "Matched by", "Listed for",
-                                      f"vSphere {compat['target']}", "VCF 9.1"],
-                   ([x["kind"], x["model"], x["drivers"], x["devices"], x["hosts"], x["hcl_brand"], x["hcl_model"], x["match"], x["releases"],
-                     lab.get(x["status"], x["status"]), lab.get(x["status_vcf"], x["status_vcf"])] for x in hv["devices"]),
-                   [7, 48, 14, 9, 7, 20, 48, 22, 22, 16, 16])
+        book.table("HCL IO devices", ["Kind", "Model", "Vendor", "PCI IDs", "Drivers", "Devices", "Hosts", "HCL brand", "HCL model",
+                                      "Matched by", "Listed for", f"vSphere {compat['target']}", "VCF 9.1"],
+                   ([x["kind"], x["model"], x["vendor"], x["pci_ids"], x["drivers"], x["devices"], x["hosts"], x["hcl_brand"], x["hcl_model"],
+                     x["match"], x["releases"], lab.get(x["status"], x["status"]), lab.get(x["status_vcf"], x["status_vcf"])] for x in hv["devices"]),
+                   [7, 48, 22, 22, 14, 9, 7, 20, 48, 22, 22, 16, 16])
+    if hv.get("host_gpus"):
+        book.table("HCL host GPUs", ["GPU model", "Vendor", "PCI IDs", "GPUs", "Hosts", "Clusters", "Used as", "HCL model", "Matched by",
+                                     "Listed for", f"vSphere {compat['target']}", "VCF 9.1"],
+                   ([x["model"], x["vendor"], x["pci_ids"], x["gpus"], x["hosts"], x["clusters"], x["modes"], x["hcl_model"], x["match"],
+                     x["releases"], lab.get(x["status"], x["status"]), lab.get(x["status_vcf"], x["status_vcf"])] for x in hv["host_gpus"]),
+                   [36, 22, 22, 7, 7, 30, 20, 36, 22, 22, 16, 16])
     book.table("Guest OS", ["Guest OS", "VMs", "Powered on", "Vendor end of support"] + [f"vSphere {v}" for v in versions],
                ([g["os"], g["vms"], g["vms_on"], g["vendor_eol"]] + [g["status"][v] for v in versions] for g in compat["guests"]),
                [50, 8, 11, 20] + [14] * len(versions))
@@ -272,6 +278,23 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                                 h.nics_10g, r.verdict
                          FROM host_x h LEFT JOIN host_readiness r USING (source_id, host) ORDER BY h.datacenter, h.cluster, h.host"""),
                [36, 20, 14, 14, 24, 44, 30, 18, 18, 8, 7, 11, 7, 9, 8, 12, 11, 12, 12])
+    if cur.execute("SELECT count(*) FROM host_gpu_x").fetchone()[0]:
+        book.table("Host GPUs", ["Host", "Cluster", "PCI address", "Model", "Vendor", "PCI IDs", "Used as", "Memory MiB", "VMs", "VM names",
+                                 "Host vGPU profiles", "HCL (target)", "HCL (VCF 9.1)"],
+                   stream("""SELECT host, cluster, pci, model, vendor, pci_ids, mode, memory_mib, num_vms, vms, host_vgpu_profiles,
+                                    hcl_status, hcl_status_vcf FROM host_gpu_x ORDER BY datacenter, cluster, host, pci"""),
+                   [36, 20, 14, 30, 20, 22, 20, 11, 6, 50, 40, 13, 13])
+    if cur.execute("SELECT count(*) FROM vm_gpu_x").fetchone()[0]:
+        book.table("VM GPUs", ["VM", "Power", "Cluster", "Host", "Device", "Type", "vGPU profile", "GPU model", "VID", "DID",
+                               "vMotion supported", "3D renderer", "Graphics memory MiB"],
+                   stream("""SELECT vm, powerstate, cluster, host, device, gpu_type, vgpu_profile, model, vid, did, vmotion_supported,
+                                    renderer_3d, graphics_memory_mib FROM vm_gpu_x ORDER BY vm, device"""),
+                   [36, 11, 20, 34, 16, 20, 20, 30, 7, 7, 9, 12, 12])
+    book.table("Physical NICs", ["Host", "Cluster", "Device", "Model", "Vendor", "PCI IDs", "Driver", "Speed Mb/s", "Switch", "MAC",
+                                 "HCL (target)", "HCL (VCF 9.1)", "HCL entry"],
+               stream("""SELECT host, cluster, device, model, vendor, pci_ids, driver, speed_mbps, switch, mac, hcl_status, hcl_status_vcf,
+                                hcl_model FROM host_nic_x ORDER BY datacenter, cluster, host, device"""),
+               [36, 20, 9, 44, 22, 22, 12, 10, 18, 18, 13, 13, 44])
     book.table("Findings", ["Severity", "VCF 9.1 impact", "Category", "Finding", "Object type", "Object", "Cluster", "Host", "Detail", "Rule"],
                stream("""SELECT severity, readiness, category, title, object_type, object, cluster, host, detail, rule_id
                          FROM finding_v ORDER BY severity_rank, title, object LIMIT 500000"""),

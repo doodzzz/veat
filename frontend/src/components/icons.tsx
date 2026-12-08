@@ -12,11 +12,24 @@ const ALIAS: Record<string, { shape: string; rotate?: number }> = {
   external: { shape: "pop-out" }, refresh: { shape: "refresh" }, filter: { shape: "filter" }, database: { shape: "storage" },
   network: { shape: "network-switch" }, print: { shape: "printer" }, cloud: { shape: "cloud" }, tag: { shape: "tag" }, key: { shape: "key" },
   merge: { shape: "forking", rotate: 90 }, user: { shape: "user" }, help: { shape: "help-info" }, home: { shape: "home" }, monitor: { shape: "display" },
+  gpu: { shape: "veat-gpu" },
+};
+
+// Shapes Clarity does not have, drawn on the same 36 x 36 grid with its 2-unit outline weight.
+const LOCAL: Record<string, { o: string; s: string }> = {
+  // a graphics card: bracket, board with a fan and fins, edge connector
+  "veat-gpu": {
+    o: '<path d="M2 7h4v2H4v21H2z"/><path fill-rule="evenodd" d="M7 10h26a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1Zm1 2v13h24V12Z"/>'
+      + '<path fill-rule="evenodd" d="M16 12.5a6 6 0 1 1 0 12a6 6 0 1 1 0-12Zm0 2a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z"/><circle cx="16" cy="18.5" r="1.4"/>'
+      + '<path d="M24 14h6v1.8h-6zM24 17.6h6v1.8h-6zM24 21.2h6v1.8h-6zM11 28h16v3H11z"/>',
+    s: '<path d="M2 7h4v2H4v21H2z"/><path fill-rule="evenodd" d="M7 10h26a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1Zm9 3a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11Zm0 3.8a1.7 1.7 0 1 1 0 3.4a1.7 1.7 0 1 1 0-3.4ZM24 14v1.8h6V14Zm0 3.6v1.8h6v-1.8Zm0 3.6V23h6v-1.8Z"/>'
+      + '<path d="M11 28h16v3H11z"/>',
+  },
 };
 
 export function Icon({ name, size = 16, solid = false, className }: { name: string; size?: number; solid?: boolean; className?: string }) {
   const a = ALIAS[name] ?? { shape: name };
-  const shape = SHAPES[a.shape];
+  const shape = SHAPES[a.shape] ?? LOCAL[a.shape];
   if (!shape) return null;
   return (
     <svg className={className ? `ic ${className}` : "ic"} width={size} height={size} viewBox="0 0 36 36" fill="currentColor" aria-hidden="true"

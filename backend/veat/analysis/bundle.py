@@ -51,6 +51,7 @@ def collect(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> dict[str, A
         "components": mgmt.components(cur),
         "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") else None,
         "supervisors": supervisor.overview(cur, s["vcf_release"]),
+        "gpus": queries.gpus(cur),
         "sources": rows(cur, """SELECT id, filename, vcenter, vcenter_version, rvtools_version, exported_at, imported_at
                                 FROM source ORDER BY id"""),
         "hosts_by_verdict": rows(cur, """SELECT r.verdict, count(*) AS hosts FROM host_readiness r GROUP BY 1"""),
@@ -210,12 +211,19 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
                x["hosts"], x["clusters"], st(x["status"]), st(x["status_vcf"])] for x in hv["cpus"]]))
     if "io" in lists:
         add("hcl-io-devices", f"Host adapters against the uploaded Compatibility Guide list ({lists['io']['file_name']})",
-            (["Kind", "Model", "Drivers", "Devices", "Hosts", "Clusters", "HCL brand", "HCL model", "HCL type", "Matched by",
-              "Candidates", "Restricted", "Listed for", f"vSphere {cp['target']}", "VCF 9.1"],
-             [[x["kind"], x["model"], x["drivers"], x["devices"], x["hosts"], x["clusters"], x["hcl_brand"], x["hcl_model"], x["hcl_type"],
-               x["match"], x["candidates"], x["restricted"], x["releases"], st(x["status"]), st(x["status_vcf"])] for x in hv["devices"]]))
-    if "gpu" in lists:
-        add("hcl-gpus", f"vGPU profiles against the uploaded Compatibility Guide list ({lists['gpu']['file_name']})",
+            (["Kind", "Model", "Vendor", "PCI IDs", "Drivers", "Devices", "Hosts", "Clusters", "HCL brand", "HCL model", "HCL type",
+              "Matched by", "Candidates", "Restricted", "Listed for", f"vSphere {cp['target']}", "VCF 9.1"],
+             [[x["kind"], x["model"], x["vendor"], x["pci_ids"], x["drivers"], x["devices"], x["hosts"], x["clusters"], x["hcl_brand"],
+               x["hcl_model"], x["hcl_type"], x["match"], x["candidates"], x["restricted"], x["releases"], st(x["status"]),
+               st(x["status_vcf"])] for x in hv["devices"]]))
+    if "gpu" in lists and hv.get("host_gpus"):
+        add("hcl-host-gpus", f"Host GPUs against the uploaded Compatibility Guide list ({lists['gpu']['file_name']})",
+            (["GPU model", "Vendor", "PCI IDs", "GPUs", "Hosts", "Clusters", "Used as", "HCL model", "Matched by", "Listed for",
+              f"vSphere {cp['target']}", "VCF 9.1"],
+             [[x["model"], x["vendor"], x["pci_ids"], x["gpus"], x["hosts"], x["clusters"], x["modes"], x["hcl_model"], x["match"],
+               x["releases"], st(x["status"]), st(x["status_vcf"])] for x in hv["host_gpus"]]))
+    if "gpu" in lists and hv.get("gpus"):
+        add("hcl-gpus", f"vGPU profiles of VM classes against the uploaded Compatibility Guide list ({lists['gpu']['file_name']})",
             (["vGPU profile", "GPU", "VM classes", "Supervisors", "HCL model", "Listed for", f"vSphere {cp['target']}", "VCF 9.1"],
              [[x["profile"], x["gpu"], x["vm_classes"], ", ".join(x["supervisors"]), x["hcl_model"], x["releases"],
                st(x["status"]), st(x["status_vcf"])] for x in hv["gpus"]]))
@@ -377,6 +385,30 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
             ("vcenter", "vCenter"), ("project", "Project"), ("ip_block", "IP block"), ("kind", "Kind"), ("cidrs", "CIDRs"), ("ranges", "Ranges"),
             ("used_ips", "Used"), ("available_ips", "Available"), ("used_pct", "Used %"), ("available_ranges", "Available ranges"),
             ("vpc_profiles", "VPC connectivity profiles")]))
+
+    gp = d["gpus"]
+    if gp["hosts"] or gp["vms"]:
+        label2 = {"listed": "Listed", "not_listed": "Not listed", "no_match": "No HCL Match"}
+        add("gpus-hosts", "Physical GPUs of the hosts (VEAT Collector 1.6+): model, PCI IDs, mode, VMs and Compatibility Guide status",
+            _pick([{**x, "hcl": label2.get(x["hcl_status"], x["hcl_status"]), "hcl_vcf": label2.get(x["hcl_status_vcf"], x["hcl_status_vcf"])}
+                   for x in gp["hosts"]], [
+                ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("host", "Host"), ("pci", "PCI address"), ("model", "Model"),
+                ("vendor", "Vendor"), ("pci_ids", "PCI IDs"), ("mode", "Used as"), ("graphics_type", "Graphics type"),
+                ("configured_type", "Configured type"), ("memory_mib", "Memory MiB"), ("pt_enabled", "Passthrough enabled"),
+                ("pt_active", "Passthrough active"), ("sriov_vfs", "SR-IOV VFs"), ("num_vms", "VMs"), ("vms", "VM names"),
+                ("assignment_policy", "Assignment policy"), ("host_vgpu_profiles", "Host vGPU profiles"),
+                ("hcl_model", "HCL model"), ("hcl_releases", "HCL releases"), ("hcl", f"HCL vSphere {cp['target']}"), ("hcl_vcf", "HCL VCF 9.1")]))
+        add("gpus-vms", "GPU devices of the VMs: vGPU, DirectPath I/O, Dynamic DirectPath I/O and shared graphics (vSGA)",
+            _pick(gp["vms"], [
+                ("vm", "VM"), ("powerstate", "Power"), ("cluster", "Cluster"), ("host", "Host"), ("device", "Device"), ("gpu_type", "Type"),
+                ("vgpu_profile", "vGPU profile"), ("model", "GPU model"), ("vendor", "Vendor"), ("vid", "VID"), ("did", "DID"),
+                ("pci", "Host PCI address"), ("custom_label", "Custom label"), ("vmotion_supported", "vMotion supported"),
+                ("renderer_3d", "3D renderer"), ("graphics_memory_mib", "Graphics memory MiB"), ("os", "Guest OS")]))
+    nic_e = grid.ENTITIES["pnics"]
+    add("inventory-physical-nics", "Physical NICs: model, vendor, PCI IDs, driver, speed and Compatibility Guide status", (
+        [c.label for c in nic_e.columns],
+        [list(r) for r in cur.execute(f'SELECT {", ".join(chr(34) + c.key + chr(34) for c in nic_e.columns)} FROM host_nic_x '
+                                      'ORDER BY cluster, host, device').fetchall()]))
 
     for entity, desc in (("hosts", "Host inventory"), ("vms", "Virtual machine inventory")):
         e = grid.ENTITIES[entity]

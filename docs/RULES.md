@@ -1,10 +1,10 @@
 # VEAT rule catalogue
 
-116 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.1). Thresholds in titles and descriptions follow the project settings.
+117 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.1). Thresholds in titles and descriptions follow the project settings.
 
 A rule can belong to more than one track; it is listed under the first that applies.
 
-## VCF 9.1 readiness (56)
+## VCF 9.1 readiness (57)
 
 | Rule | Check | Area | Impact | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -19,8 +19,8 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `HCL-CPU-NO-MATCH` | No HCL Match: CPU | Hardware | review | The CPU was not found in the uploaded CPU Series list; VEAT falls back to its built-in CPU rules for this host. | Check the processor in the Broadcom Compatibility Guide. |
 | `VCF-HCL-IO-NOT-LISTED` | I/O device not listed for ESXi 9.1 in the Compatibility Guide | Hardware | blocker | The adapter is in the uploaded IO Devices list, but not for ESXi 9.1: it is not supported in VCF 9.1.1. | Replace the adapter before the upgrade and re-run the assessment. |
 | `HCL-IO-NO-MATCH` | No HCL Match: I/O device | Hardware | review | The adapter model was not found in the uploaded IO Devices list; the built-in driver rules still apply to it. | Look the adapter up in the Broadcom Compatibility Guide (by vendor and device ID if the name differs). |
-| `VCF-HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | remediate | The GPU behind the vGPU profile is not listed for ESXi 9.1; VMs using the profile cannot run on VCF 9.1.1. | Replace the GPUs or move the GPU workloads before the upgrade. |
-| `HCL-GPU-NO-MATCH` | No HCL Match: GPU | Hardware | review | The GPU named by the vGPU profile was not found in the uploaded GPUs list. | Check the GPU model in the Broadcom Compatibility Guide. |
+| `VCF-HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | remediate | The GPU is not listed for ESXi 9.1: GPU workloads on it (vGPU, DirectPath I/O or VM classes using its profiles) are not supported on VCF 9.1.1. | Replace the GPUs or move the GPU workloads before the upgrade. |
+| `HCL-GPU-NO-MATCH` | No HCL Match: GPU | Hardware | review | The GPU (matched by PCI device ID, model name or vGPU profile) was not found in the uploaded GPUs list. | Check the GPU model in the Broadcom Compatibility Guide; GPUs used only for the console are not listed there. |
 | `VCF-ESX-MIN` | ESXi below the minimum source release (8.0.3) | Lifecycle | remediate | vSphere 8.0 U3 is the minimum source for upgrading, converging or importing into VCF 9.1. | Upgrade vCenter and then these hosts to an 8.0 U3 build that pre-dates your VCF target release, after checking CPU and device support for 8.0. |
 | `VCF-ESX-BACK-IN-TIME` | ESXi build is newer than VCF 9.1.1 (back-in-time) | Lifecycle | remediate | Upgrading from a source build released after the target build would regress security fixes, so upgrade and converge are not supported. Import is still allowed. | Either target a later VCF 9.1.x release than VCF 9.1.1 (change it in project settings), or import the environment first and upgrade afterwards. |
 | `VCF-ESX-BUILD-UNKNOWN` | ESXi build missing from the reference data | Lifecycle | review | The back-in-time check compares build release dates. This build is not in the reference pack. | Update the reference data pack, or check the build date manually against KB 2143832. |
@@ -45,6 +45,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCF-SIOC` | Storage I/O Control enabled | Storage | review | SIOC and Storage DRS balancing on I/O latency are removed in 9.x. | Disable SIOC latency thresholds and rely on storage policy or array QoS instead. |
 | `VCF-LOCAL-DS-VMS` | VMs stored on host-local datastores | Storage | remediate | A VM on local storage cannot be migrated off its host, so the host cannot enter maintenance mode for a rolling upgrade without downtime. | Storage vMotion these VMs to shared storage before the upgrade. |
 | `VCF-BUS-SHARING` | VM with SCSI bus sharing or RDM (clustered workload) | Storage | review | Guest clusters with physical bus sharing or RDMs need planned handling during host remediation and are not supported on every storage type. | Confirm the clustering design is supported on the target storage and coordinate failover with the application owner. |
+| `VM-GPU-PINNED` | GPU VM cannot be live-migrated | Availability | review | A VM holding a GPU through DirectPath I/O, or a vGPU without vMotion support, cannot be vMotioned: every host remediation, maintenance or migration needs the VM shut down (or suspended), and DRS cannot balance it. | Plan downtime windows with the owners, or move to vGPU with vMotion support (enable it on vCenter and use a supported vGPU release). |
 | `VCF-FT` | Fault Tolerance protected VM | Availability | review | FT pairs must be turned off or relocated while hosts are remediated. | Include FT VMs explicitly in the upgrade runbook. |
 | `LC-ESX-MIXED` | Mixed ESXi builds in one cluster | Lifecycle | review | Hosts in the cluster run different ESXi builds, which points to an unfinished upgrade or a missing lifecycle image. | Bring all hosts to one build using a single vLCM image. |
 | `LC-CERT-EXPIRY` | Host certificate expired or expiring | Lifecycle | remediate | An expired host certificate disconnects the host from vCenter and blocks lifecycle operations. | Renew the certificate from vCenter before it expires. |
@@ -79,7 +80,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `GUEST-DEPRECATED` | Guest OS deprecated on vSphere 9.1 | Guest OS | low | The guest operating system is deprecated in vSphere 9.1 and will lose support in a future release. | Add these VMs to the OS modernisation backlog. |
 | `HCL-SERVER-NOT-LISTED` | Server not listed for ESXi 9.1 in the Compatibility Guide | Hardware | critical | The uploaded Systems / Servers list has this server model with this CPU series, but not for ESXi 9.1: the combination is not certified for that release. | Check the server vendor's support statement; plan a refresh or stay on a certified release. |
 | `HCL-IO-NOT-LISTED` | I/O device not listed for ESXi 9.1 in the Compatibility Guide | Hardware | high | The adapter is in the uploaded IO Devices list, but not for ESXi 9.1. | Replace the adapter or confirm a certified driver for the exact device before the upgrade. |
-| `HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | medium | The GPU behind the vGPU profile is in the uploaded GPUs list, but not for ESXi 9.1. | Plan a GPU refresh, or keep GPU workloads on a certified release. |
+| `HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | medium | The GPU (a host's physical GPU, or the one behind a VM class's vGPU profile) is in the uploaded GPUs list, but not for ESXi 9.1. | Plan a GPU refresh, or keep GPU workloads on a certified release. |
 
 ## Estate health (49)
 

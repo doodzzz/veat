@@ -25,14 +25,14 @@
 | `veat/analysis/network.py` | Port groups (`pg_x`), VM adapters (`nic_x`), VM addresses (`vm_ip`), VMkernel adapters (`vmk_x`); VLAN, port group, IP range and VMkernel read models and the conflict checks |
 | `veat/analysis/supervisor.py` | vSphere Supervisors and NSX VPCs (VEAT Collector 1.3 sheets): `sv_x`, `sv_cluster`, `sv_ns_x`, `sv_svc_x`, `ipblock_x`; the Kubernetes window per 9.1.x release, every Supervisor and VPC IPv4 range with its reach (internal, routed, workload, control plane), the size of the Supervisor on a cluster for sizing, and the Supervisors & VPCs read model |
 | `veat/analysis/hcl.py`, `veat/api/hcl.py` | Administration › Update HCL: parse the Broadcom Compatibility Guide's CSV exports (Systems / Servers, CPU Series, IO Devices, GPUs), store each category as normalised JSON in `<data_dir>/hcl/<category>.json`, and the stamp that re-analyses projects when a list changes |
-| `veat/analysis/hclmatch.py` | Match each project against the uploaded lists: `hcl_host` (server model + CPU series, CPU series), `hcl_device` (HBA and NIC models), `hcl_gpu` (vGPU profiles); where the guide matched, it sets `host_x.cpu_status` / `cpu_status_vcf` and replaces the driver-name rules |
+| `veat/analysis/hclmatch.py` | Match each project against the uploaded lists: `hcl_host` (server model + CPU series, CPU series), `hcl_device` (HBA models; NIC model, vendor and PCI IDs), `hcl_gpu` (VM class vGPU profiles), and the hcl_* columns of `host_nic_x`, `host_hba_x`, `host_gpu_x` (by PCI device ID, else model name) and `vm_gpu_x`; where the guide matched, it sets `host_x.cpu_status` / `cpu_status_vcf` and replaces the driver-name rules |
 | `veat/analysis/vcd.py` | VMware Cloud Director tenants: `vcd_vm` parsed from resource pool and folder names; tenant grouping (by settings) at query time |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
 | `veat/analysis/bundle.py` | Reporting bundle: collects every read model once, writes the numbered CSV files, the README index, the workbook and the presentation into one ZIP |
 | `veat/analysis/deck.py` | Executive presentation (python-pptx): message titles, native charts and tables, next steps derived from the findings, appendix tables paginated evenly |
 | `veat/analysis/refdata.py` | Load, validate, install and register the reference pack |
-| `veat/analysis/derive.py` | Enriched tables `vm_x`, `host_x`, `cluster_x`, `datastore_x` and lookups; VMware appliance recognition (`vm_vmw`: one combined pattern picks candidates, which are then scored against every signature in the pack) |
+| `veat/analysis/derive.py` | Enriched tables `vm_x`, `host_x`, `cluster_x`, `datastore_x`, the device tables `host_nic_x`, `host_hba_x`, `host_gpu_x`, `vm_gpu_x` (PCI IDs normalised to 4 lower-case hex digits, how each GPU is used) and lookups; VMware appliance recognition (`vm_vmw`: one combined pattern picks candidates, which are then scored against every signature in the pack) |
 | `veat/analysis/rules.py` | The rule catalogue |
 | `veat/analysis/engine.py` | Analysis run: register pack → derive → run rules → readiness roll-up → stats |
 | `veat/analysis/readiness.py` | Host and cluster VCF 9.1 verdicts |
@@ -149,12 +149,36 @@ half-analysed project. A failed import rolls back completely.
   machine types removed, Cisco UCSC-/UCSB- collapsed) + the host's CPU series among that model's rows. CPU series:
   each series name is turned into number patterns (Intel: trailing zeros are wildcards, "6300/5300" covers 63xx and
   53xx in that tier; AMD: "7003" = 7xx3, "7Fx2" = 7F?2), ties broken by codename hints (H suffix = Cooper Lake,
-  4-socket and EE LCC variants last, E-2200 by core count). Adapters: exact model key, else shared model codes
-  (tokens with letters and digits, or 4+ digits, without speeds, port counts or bus names), NIC rows only for NICs.
+  4-socket and EE LCC variants last, E-2200 by core count). Adapters: by PCI IDs (VID:DID SVID:SSID, then any
+  subsystem) when the uploaded list carries VID/DID/SVID/SSID columns (the guide's own export does not); else the
+  exact name without trademark signs and a leading vendor word (vSphere's "Ethernet Controller X710 for 10GbE SFP+"
+  = the guide's "Intel(R) Ethernet Controller X710 for 10GbE SFP+"); else shared model codes (tokens with letters
+  and digits, or 4+ digits, without speeds, port counts or bus names), NIC rows only for NICs. Among several entries
+  the chip vendor's own (vNIC Vendor: Intel(R), Mellanox = NVIDIA, Emulex = Broadcom, QLogic = Marvell …) come first.
+  GPUs: host GPUs by PCI device ID against the list's "Device ID" column (the vendor ID must agree with the partner;
+  where one ID is listed for several models the model name picks), else by model tokens from vSphere's device name
+  ("GA100 [A100 PCIe 80GB]" → A100); VM GPUs by device ID or vGPU profile (grid_a100d-20c → A100).
 - **Statuses.** `listed`, `confirm` (listed with the confirm-with-vendor note for that release), `not_listed` (in the
   list, not for that release) and `no_match`, for the compatibility target and for the VCF 9.1 ESXi release.
 - **Freshness.** `hcl.stamp()` (sha256 prefixes of the four files) is stored in the project stats; `reader()`
   re-analyses a project whose stamp differs.
+
+### GPU and physical NIC details (VEAT Collector 1.6+)
+
+- **Sheets.** `vHostGPU` → `host_gpu` (one row per physical GPU, SR-IOV virtual functions folded in) and `vVMGPU` →
+  `vm_gpu` (one row per GPU device of a VM: vGPU, DirectPath I/O, Dynamic DirectPath I/O, shared graphics) are
+  collector-only tabs (`GPU_TABLES`); the vNIC tab gains Model, Vendor, VID, DID, SVID, SSID. RVTools exports leave
+  them empty and the GPU grids, page and tiles stay hidden (`stats.gpus`, `stats.vm_gpus`).
+- **Derived.** `host_gpu_x.mode`: vGPU (graphics type Shared Direct), Shared graphics (vSGA), DirectPath I/O
+  (passthrough active), Passthrough enabled, Basic, Direct, Not in use. `host_x` gains `nic_models`, `gpus`,
+  `gpu_models`, `gpu_modes`, `gpu_memory_mib`, `gpu_vms`; `cluster_x` `gpus`, `gpu_hosts`, `gpu_models`; `vm_x`
+  `gpus` and `gpu` ("vGPU grid_a100d-20c").
+- **Rules.** The HCL GPU rules cover host GPUs (object type host) and VM class profiles. `VM-GPU-PINNED` (health,
+  VCF 9.1 review) lists VMs holding a GPU through DirectPath I/O or a vGPU without vMotion support: they must be shut
+  down for every host remediation.
+- **Views.** Explore › GPUs (`/gpus`: summary, models, host GPUs, VM GPUs, types, vGPU profiles), Inventory › GPUs
+  (`host_gpus`, `vm_gpus`), the cluster page's *Physical adapters* and *GPUs* cards, the topology host drawer, and
+  Compatibility › Compatibility Guide › GPUs.
 
 ### Import and convergence details
 

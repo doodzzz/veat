@@ -29,11 +29,11 @@ interface Compat {
 
 interface HclView {
   lists: { category: string; title: string; loaded: boolean; file_name?: string; uploaded_at?: number; count?: number; releases?: string[] }[];
-  servers: Row[]; cpus: Row[]; devices: Row[]; gpus: Row[];
+  servers: Row[]; cpus: Row[]; devices: Row[]; gpus: Row[]; host_gpus: Row[];
   summary: Record<string, Record<string, number>>;
 }
 
-type HclPart = "servers" | "cpus" | "devices" | "gpus";
+type HclPart = "servers" | "cpus" | "devices" | "host_gpus" | "gpus";
 const HCL_ORDER = ["not_listed", "no_match", "confirm", "listed"];
 
 /** What the uploaded Broadcom Compatibility Guide lists say about this project's hardware. */
@@ -43,7 +43,8 @@ function HclTab({ h, target }: { h: HclView; target: string }) {
     { key: "servers", label: "Servers", cat: "server", rows: h.servers },
     { key: "cpus", label: "CPUs", cat: "cpu", rows: h.cpus },
     { key: "devices", label: "I/O devices", cat: "io", rows: h.devices },
-    { key: "gpus", label: "GPUs", cat: "gpu", rows: h.gpus },
+    { key: "host_gpus", label: "GPUs", cat: "gpu", rows: h.host_gpus ?? [] },
+    ...(h.gpus.length ? [{ key: "gpus" as HclPart, label: "VM class vGPU profiles", cat: "gpu", rows: h.gpus }] : []),
   ];
   const [part, setPart] = useState<HclPart>("servers");
   const cur = parts.find((p) => p.key === part)!;
@@ -73,14 +74,32 @@ function HclTab({ h, target }: { h: HclView; target: string }) {
       { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
     ],
     devices: [
-      { key: "model", label: "Adapter", render: (r) => <div style={{ minWidth: 220 }}><b style={{ fontWeight: 600 }}>{r.model}</b><div className="muted" style={{ fontSize: 12 }}>{r.kind} · {r.drivers}</div></div> },
-      { key: "kind", label: "Kind", hidden: true }, { key: "drivers", label: "Drivers", hidden: true },
+      { key: "model", label: "Adapter", render: (r) => (
+        <div style={{ minWidth: 220 }}><b style={{ fontWeight: 600 }}>{r.model}</b>
+          <div className="muted" style={{ fontSize: 12 }}>{[r.kind, r.vendor, r.drivers].filter(Boolean).join(" · ")}</div>
+          {r.pci_ids && <div className="muted mono" style={{ fontSize: 11.5 }} title="VID:DID SVID:SSID">{r.pci_ids}</div>}</div>) },
+      { key: "kind", label: "Kind", hidden: true }, { key: "vendor", label: "Vendor", hidden: true },
+      { key: "pci_ids", label: "PCI IDs", hidden: true }, { key: "drivers", label: "Drivers", hidden: true },
       { key: "devices", label: "Devices", num: true, render: (r) => int(r.devices) },
       { key: "hosts", label: "Hosts", num: true, render: (r) => int(r.hosts) },
       ...statusCols,
       { key: "hcl_model", label: "Compatibility Guide entry", className: "wrap",
         render: (r) => (r.hcl_model ? <>{String(r.hcl_model).toLowerCase().startsWith(String(r.hcl_brand ?? "").toLowerCase()) ? r.hcl_model : `${r.hcl_brand} ${r.hcl_model}`}{r.restricted && <> <Badge status="review" text="Restricted" /></>}
           <div className="muted" style={{ fontSize: 12 }}>{r.hcl_type} · by {r.match}{r.candidates > 1 ? ` · ${r.candidates} entries` : ""}</div></> : <span className="muted">–</span>) },
+      { key: "releases", label: "Listed for" },
+      { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
+    ],
+    host_gpus: [
+      { key: "model", label: "GPU", render: (r) => (
+        <div style={{ minWidth: 200 }}><b style={{ fontWeight: 600 }}>{r.model}</b>
+          <div className="muted" style={{ fontSize: 12 }}>{[r.vendor, r.modes].filter(Boolean).join(" · ")}</div>
+          {r.pci_ids && <div className="muted mono" style={{ fontSize: 11.5 }} title="VID:DID SVID:SSID">{r.pci_ids}</div>}</div>) },
+      { key: "vendor", label: "Vendor", hidden: true }, { key: "pci_ids", label: "PCI IDs", hidden: true }, { key: "modes", label: "Used as", hidden: true },
+      { key: "gpus", label: "GPUs", num: true, render: (r) => int(r.gpus) },
+      { key: "hosts", label: "Hosts", num: true, render: (r) => int(r.hosts) },
+      ...statusCols,
+      { key: "hcl_model", label: "Compatibility Guide entry", className: "wrap",
+        render: (r) => (r.hcl_model ? <>{r.hcl_model}<div className="muted" style={{ fontSize: 12 }}>by {r.match}</div></> : <span className="muted">–</span>) },
       { key: "releases", label: "Listed for" },
       { key: "clusters", label: "Clusters", className: "clip", title: (r) => r.clusters },
     ],
@@ -180,7 +199,7 @@ function CompatibilityBody() {
         )}
         <div>
           <Tabs value={tab} onChange={setTab} tabs={[
-            ...(hclLoaded.length ? [{ key: "hcl" as Tab, label: "Compatibility Guide", count: data.hcl.servers.length + data.hcl.devices.length + data.hcl.gpus.length }] : []),
+            ...(hclLoaded.length ? [{ key: "hcl" as Tab, label: "Compatibility Guide", count: data.hcl.servers.length + data.hcl.devices.length + (data.hcl.host_gpus?.length ?? 0) + data.hcl.gpus.length }] : []),
             { key: "cpu", label: "CPUs", count: data.cpus.length }, { key: "devices", label: "I/O devices", count: data.devices.length },
             { key: "esx", label: "ESXi upgrade path", count: data.esx.length }, { key: "guests", label: "Guest OS", count: data.guests.length },
             { key: "hw", label: "Virtual hardware" }, { key: "findings", label: "Findings" }]} />

@@ -74,6 +74,7 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         mem_active_pct:Active memory:pct
         snapshots:Snapshots:int
         -snapshot_mib:Snapshot size:mib
+        -gpu:GPU
         -guest_status:Guest OS support:status
         -guest_status_vcf:Guest OS on 9.1:status
         -guest_vendor_eol:Vendor EOL:date
@@ -145,7 +146,11 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         -nics_10g:NICs ≥10 GbE:int
         -max_nic_mbps:Fastest NIC (Mb/s):int
         -nic_drivers:NIC drivers
+        -nic_models:NIC models
         -hba_drivers:HBA drivers
+        -gpus:GPUs:int
+        -gpu_models:GPU models
+        -gpu_modes:GPUs used as
         -vds_count:Distributed switches:int
         -vss_count:Standard switches:int
         -ht_active:HT active:bool
@@ -188,6 +193,8 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         -ds_types:Storage types
         -ds_used_pct:Storage used:pct
         -licensed_cores:Licensed cores:int
+        -gpus:GPUs:int
+        -gpu_models:GPU models
         """), "cluster"),
     Entity("datastores", "Datastores", "datastore_x", _cols("""
         name:Datastore
@@ -275,19 +282,31 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         -host:Host
         -powerstate:VM power:status
         """), "vm", "Network"),
-    Entity("pnics", "Physical NICs", "host_nic", _cols("""
+    Entity("pnics", "Physical NICs", "host_nic_x", _cols("""
         host:Host
         device:Device
+        model:Model
+        -vendor:Vendor
         driver:Driver
         speed_mbps:Speed (Mb/s):int
-        duplex:Full duplex:bool
+        -duplex:Full duplex:bool
         switch:Switch
-        mac:MAC
-        -pci:PCI
+        -mac:MAC
+        pci_ids:PCI IDs
+        -vid:VID
+        -did:DID
+        -svid:SVID
+        -ssid:SSID
+        -pci:PCI address
+        hcl_status:HCL (target):status
+        -hcl_status_vcf:HCL (VCF 9.1):status
+        -hcl_model:HCL entry
+        -hcl_releases:HCL releases
+        -hcl_match:HCL match
         cluster:Cluster
         -datacenter:Datacenter
         """), "host", "Network"),
-    Entity("hbas", "Storage adapters", "host_hba", _cols("""
+    Entity("hbas", "Storage adapters", "host_hba_x", _cols("""
         host:Host
         device:Device
         hba_type:Type
@@ -295,9 +314,69 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         model:Model
         status:Status
         wwn:WWN
+        hcl_status:HCL (target):status
+        -hcl_status_vcf:HCL (VCF 9.1):status
+        -hcl_model:HCL entry
+        -hcl_releases:HCL releases
+        -hcl_match:HCL match
         cluster:Cluster
         -pci:PCI
         """), "host", "Storage"),
+    Entity("host_gpus", "Host GPUs", "host_gpu_x", _cols("""
+        host:Host
+        pci:PCI address
+        model:Model
+        vendor:Vendor
+        mode:Used as
+        memory_mib:GPU memory:mib
+        num_vms:VMs:int
+        vms:VM names
+        -pci_ids:PCI IDs
+        -vid:VID
+        -did:DID
+        -svid:SVID
+        -ssid:SSID
+        -graphics_type:Graphics type
+        -configured_type:Configured type
+        -pt_capable:Passthrough capable:bool
+        -pt_enabled:Passthrough enabled:bool
+        -pt_active:Passthrough active:bool
+        -sriov_vfs:SR-IOV VFs:int
+        -assignment_policy:Assignment policy
+        -host_vgpu_profiles:Host vGPU profiles
+        hcl_status:HCL (target):status
+        -hcl_status_vcf:HCL (VCF 9.1):status
+        -hcl_model:HCL entry
+        -hcl_releases:HCL releases
+        -hcl_match:HCL match
+        cluster:Cluster
+        -datacenter:Datacenter
+        -vcenter:vCenter
+        """), "host", "GPUs"),
+    Entity("vm_gpus", "VM GPUs", "vm_gpu_x", _cols("""
+        vm:VM
+        powerstate:Power:status
+        device:Device
+        gpu_type:Type
+        vgpu_profile:vGPU profile
+        model:GPU model
+        -vendor:Vendor
+        -vid:VID
+        -did:DID
+        -pci:Host PCI address
+        -custom_label:Custom label
+        vmotion_supported:vMotion:bool
+        -renderer_3d:3D renderer
+        -graphics_memory_mib:Graphics memory:mib
+        -hcl_status:HCL (target):status
+        -hcl_status_vcf:HCL (VCF 9.1):status
+        -hcl_model:HCL entry
+        cluster:Cluster
+        host:Host
+        -datacenter:Datacenter
+        -os_config:Guest OS
+        -vcenter:vCenter
+        """), "vm", "GPUs"),
     Entity("dvswitches", "Distributed switches", "dvswitch", _cols("""
         switch:Switch
         datacenter:Datacenter
@@ -399,10 +478,11 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
 OPS = {"eq": "=", "ne": "<>", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
 
 
-def describe() -> list[dict[str, Any]]:
+def describe(gpus: bool = True) -> list[dict[str, Any]]:
+    """The grid types for the Inventory page; the GPU grids only when the project has GPU data (VEAT Collector 1.6+)."""
     return [{"key": e.key, "label": e.label, "group": e.group, "sort": e.sort,
              "columns": [{"key": c.key, "label": c.label, "fmt": c.fmt, "default": c.default} for c in e.columns]}
-            for e in ENTITIES.values() if e.key != "findings"]
+            for e in ENTITIES.values() if e.key != "findings" and (gpus or e.group != "GPUs")]
 
 
 def _where(e: Entity, q: str | None, filters: list[dict] | None, extra: tuple[str, list] | None) -> tuple[str, list]:

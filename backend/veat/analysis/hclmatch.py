@@ -8,8 +8,13 @@ Derived tables (always created, empty when nothing is uploaded):
 
 * ``hcl_host``   one row per host: server and CPU matches and their status for the compatibility target and
                  for the VCF 9.1 ESXi release.
-* ``hcl_device`` one row per host adapter (HBA, and NIC when the export carries NIC models).
+* ``hcl_device`` one row per host adapter with a model (HBAs; NICs from VEAT Collector 1.6+, which adds the
+                 vendor and PCI IDs). The verdict is copied to ``host_nic_x`` / ``host_hba_x`` (hcl_* columns).
 * ``hcl_gpu``    one row per vGPU profile used by a VM class (VEAT Collector exports).
+
+The physical GPUs (``host_gpu_x``, VEAT Collector 1.6+) are matched by PCI device ID against the GPUs list's
+"Device ID" column, else by model name; the VM GPU devices (``vm_gpu_x``) by device ID or vGPU profile. Their
+verdict goes into their own hcl_* columns.
 
 Statuses: ``listed``, ``confirm`` (listed, "confirm with vendor": KB 428874), ``not_listed`` (in the list but not
 for that release), ``no_match`` (not in the uploaded list) and NULL (that category is not uploaded).
@@ -208,22 +213,69 @@ def _kind_ok(kind: str, types: list[str]) -> bool:
     return nic if kind == "NIC" else (not nic or "fcoe" in t)
 
 
+# First word of an adapter vendor (as vSphere names it, or the guide's brand) -> company.
+_IO_VENDOR = {
+    "intel": "intel", "mellanox": "nvidia", "nvidia": "nvidia", "broadcom": "broadcom", "emulex": "broadcom",
+    "lsi": "broadcom", "avago": "broadcom", "qlogic": "marvell", "marvell": "marvell", "cavium": "marvell",
+    "cisco": "cisco", "amd": "amd", "advanced": "amd", "xilinx": "amd", "pensando": "amd", "solarflare": "amd",
+    "chelsio": "chelsio", "microchip": "microchip", "adaptec": "microchip", "pmc": "microchip", "microsemi": "microchip",
+    "hewlett": "hpe", "hpe": "hpe", "hp": "hpe", "dell": "dell", "lenovo": "lenovo", "huawei": "huawei",
+    "samsung": "samsung", "kioxia": "kioxia", "toshiba": "kioxia", "micron": "micron", "western": "wdc", "wdc": "wdc",
+}
+
+
+def io_vendor(name: str | None) -> str | None:
+    words = re.findall(r"[a-z]+", (name or "").lower().replace("(r)", " "))
+    return _IO_VENDOR.get(words[0], words[0]) if words else None
+
+
+def io_key(model: str | None) -> str:
+    """Adapter name for exact matching, without the trademark signs and a leading vendor word:
+    "Intel(R) Ethernet Controller X710 for 10GbE SFP+" and vSphere's "Ethernet Controller X710 for 10GbE SFP+"
+    -> "ethernetcontrollerx710for10gbesfp"."""
+    t = re.sub(r"\(r\)|\(tm\)|®|™", " ", (model or "").lower())
+    words = re.findall(r"[a-z0-9]+", t)
+    while len(words) > 1 and words[0] in _IO_VENDOR:
+        words = words[1:]
+    return "".join(words)
+
+
+def _prefer_vendor(hit: list[dict[str, Any]], vendor: str | None) -> list[dict[str, Any]]:
+    vg = io_vendor(vendor)
+    same = [r for r in hit if io_vendor(r["brand"]) == vg] if vg else []
+    return same or hit                         # the chip vendor's own entries before OEM-branded ones
+
+
 class IoIndex:
     def __init__(self, rows: list[dict[str, Any]]):
         self.rows = rows
         self.exact: dict[str, list[int]] = {}
         self.by_code: dict[str, list[int]] = {}
+        self.by_ids: dict[str, list[int]] = {}
         for i, r in enumerate(rows):
-            self.exact.setdefault(model_key(r["model"]), []).append(i)
+            self.exact.setdefault(io_key(r["model"]), []).append(i)
             for c in io_codes(r["model"]):
                 self.by_code.setdefault(c, []).append(i)
+            for ids in r.get("ids") or ():
+                self.by_ids.setdefault(ids, []).append(i)
+                self.by_ids.setdefault(ids.rsplit(":", 1)[0], []).append(i)
 
-    def match(self, model: str | None, kind: str) -> tuple[list[dict[str, Any]], str] | None:
+    def match(self, model: str | None, kind: str, vendor: str | None = None,
+              ids: tuple[str | None, ...] | None = None) -> tuple[list[dict[str, Any]], str] | None:
+        """Rows for one adapter: by PCI IDs (when the uploaded list has them), else by model name, else by model code.
+        ``ids`` = (vid, did, svid, ssid) as 4 hex digits."""
+        if ids and self.by_ids and ids[0] and ids[1]:
+            vid, did, svid, ssid = (x or "" for x in ids)
+            for key, how in ((f"{vid}:{did}:{svid}:{ssid}", f"PCI IDs {vid}:{did} {svid}:{ssid}"),
+                             (f"{vid}:{did}:{svid}", f"PCI IDs {vid}:{did} {svid} (any subsystem)")):
+                hit = [self.rows[i] for i in dict.fromkeys(self.by_ids.get(key, ()))]
+                if hit and svid:
+                    return hit, how
         if not model:
             return None
-        ex = [self.rows[i] for i in self.exact.get(model_key(model), []) if _kind_ok(kind, self.rows[i]["device_type"])]
+        ex = [self.rows[i] for i in self.exact.get(io_key(model), []) if _kind_ok(kind, self.rows[i]["device_type"])]
         if ex:
-            return ex, "model name"
+            return _prefer_vendor(ex, vendor), "model name"
         codes = io_codes(model)
         score: dict[int, int] = {}
         for c in codes:
@@ -233,7 +285,7 @@ class IoIndex:
         if not score:
             return None
         best = max(score.values())
-        hit = [self.rows[i] for i, v in score.items() if v == best]
+        hit = _prefer_vendor([self.rows[i] for i, v in score.items() if v == best], vendor)
         shared = sorted(codes & io_codes(hit[0]["model"]))
         return hit, "model code " + ", ".join(x.upper() for x in shared)
 
@@ -257,7 +309,49 @@ def gpu_token(profile: str | None) -> str | None:
 def match_gpu(token: str | None, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not token:
         return []
-    return [r for r in rows if token in re.findall(r"[a-z0-9]+", re.sub(r"tesla\s+", "", r["model"].lower()))]
+    return [r for r in rows if token in _gpu_words(r["model"])]
+
+
+def _gpu_words(model: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", re.sub(r"tesla\s+|nvidia", " ", model.lower()))
+
+
+_GPU_VENDOR = {"10de": "nvidia", "1002": "amd", "8086": "intel"}
+
+
+def _gpu_vendor_ok(vid: str | None, partner: str) -> bool:
+    want = _GPU_VENDOR.get(vid or "")
+    p = partner.lower()
+    return not want or want in p or (want == "amd" and "advanced micro" in p)
+
+
+def gpu_model_tokens(model: str | None) -> list[str]:
+    """GPU model tokens from vSphere's device name: "GA100 [A100 PCIe 80GB]" -> ["a100"], "TU104GL [Tesla T4]" -> ["t4"],
+    "NVIDIAA100-PCIE-80GB" -> ["a100"]. The bracketed marketing name comes first when there is one."""
+    m = (model or "").lower()
+    inner = re.findall(r"\[([^\]]+)\]", m)
+    out = []
+    for part in inner + [re.sub(r"\[[^\]]*\]", " ", m)]:
+        for t in _gpu_words(part):
+            if re.search(r"\d", t) and not re.fullmatch(r"\d+(gb|g|mb)?|pcie\d*|gen\d+|sxm\d*|x\d+", t) and t not in out:
+                out.append(t)
+    return out
+
+
+def match_host_gpu(model: str | None, vid: str | None, did: str | None,
+                   rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str] | None:
+    """A physical GPU against the GPUs list: by PCI device ID ("Device ID" column), else by model name."""
+    toks = gpu_model_tokens(model)
+    if did:
+        hit = [r for r in rows if did in re.split(r"[,\s]+", (r.get("device_id") or "").lower()) and _gpu_vendor_ok(vid, r.get("partner", ""))]
+        if hit:
+            narrowed = [r for r in hit if set(toks) & set(_gpu_words(r["model"]))]
+            return (narrowed or hit), f"device ID {did}"
+    for t in toks:
+        hit = [r for r in match_gpu(t, rows) if _gpu_vendor_ok(vid, r.get("partner", ""))]
+        if hit:
+            return hit, "model name"
+    return None
 
 
 # ---- build -------------------------------------------------------------------------------------------------------
@@ -270,7 +364,7 @@ CREATE OR REPLACE TABLE hcl_host (
     cpu_series VARCHAR, cpu_releases VARCHAR, cpu_basis VARCHAR, cpu_hcl_status VARCHAR, cpu_hcl_status_vcf VARCHAR);
 CREATE OR REPLACE TABLE hcl_device (
     source_id INTEGER, host VARCHAR, datacenter VARCHAR, cluster VARCHAR, kind VARCHAR, device VARCHAR, driver VARCHAR,
-    model VARCHAR, hcl_brand VARCHAR, hcl_model VARCHAR, hcl_type VARCHAR, releases VARCHAR, match VARCHAR, candidates INTEGER,
+    model VARCHAR, vendor VARCHAR, pci_ids VARCHAR, hcl_brand VARCHAR, hcl_model VARCHAR, hcl_type VARCHAR, releases VARCHAR, match VARCHAR, candidates INTEGER,
     restricted BOOLEAN, status VARCHAR, status_vcf VARCHAR);
 CREATE OR REPLACE TABLE hcl_gpu (
     source_id INTEGER, vcenter VARCHAR, vm_class VARCHAR, profile VARCHAR, gpu VARCHAR, hcl_model VARCHAR, releases VARCHAR,
@@ -347,18 +441,19 @@ def build(cur: Cur, target: str, vcf_target: str) -> dict[str, Any]:
     devices = []
     if "io" in have:
         idx = io_index((hcl.load("io") or {}).get("sha256", ""))
-        memo: dict[tuple[str, str], Any] = {}
-        nic_model = _has_column(cur, "host_nic", "model")
-        for sid, host, dc, cl, kind, device, driver, model in cur.execute(f"""
-                SELECT source_id, host, datacenter, cluster, 'HBA', device, driver, model FROM host_hba
+        memo: dict[tuple[Any, ...], Any] = {}
+        for sid, host, dc, cl, kind, device, driver, model, vendor, vid, did, svid, ssid, pci_ids in cur.execute("""
+                SELECT source_id, host, datacenter, cluster, 'HBA', device, driver, model, NULL, NULL, NULL, NULL, NULL, NULL
+                FROM host_hba_x
                 UNION ALL
-                SELECT source_id, host, datacenter, cluster, 'NIC', device, driver, {'model' if nic_model else 'NULL'} FROM host_nic
-                """).fetchall():
-            if not model:
+                SELECT source_id, host, datacenter, cluster, 'NIC', device, driver, model, vendor, vid, did, svid, ssid, pci_ids
+                FROM host_nic_x""").fetchall():
+            if not model and not vid:
                 continue
             d: dict[str, Any] = {"source_id": sid, "host": host, "datacenter": dc, "cluster": cl, "kind": kind, "device": device,
-                                 "driver": driver, "model": model}
-            m = memo[(model, kind)] if (model, kind) in memo else memo.setdefault((model, kind), idx.match(model, kind))
+                                 "driver": driver, "model": model or pci_ids, "vendor": vendor, "pci_ids": pci_ids}
+            key = (model, kind, vendor, vid, did, svid, ssid)
+            m = memo[key] if key in memo else memo.setdefault(key, idx.match(model, kind, vendor, (vid, did, svid, ssid)))
             if m:
                 hit, how = m
                 rel = sorted({x for r in hit for x in r["releases"]}, key=hcl._release_sort, reverse=True)
@@ -370,6 +465,14 @@ def build(cur: Cur, target: str, vcf_target: str) -> dict[str, Any]:
                 d.update(status="no_match", status_vcf="no_match")
             devices.append(d)
         _insert(cur, "hcl_device", devices)
+        for table, kind in (("host_nic_x", "NIC"), ("host_hba_x", "HBA")):
+            cur.execute(f"""
+                UPDATE {table} SET hcl_status = d.status, hcl_status_vcf = d.status_vcf, hcl_releases = d.releases,
+                       hcl_model = CASE WHEN starts_with(lower(d.hcl_model), lower(d.hcl_brand)) THEN d.hcl_model
+                                        ELSE d.hcl_brand || ' ' || d.hcl_model END,
+                       hcl_match = d.match || CASE WHEN d.candidates > 1 THEN ' (' || d.candidates || ' entries)' ELSE '' END
+                FROM hcl_device d
+                WHERE d.kind = '{kind}' AND d.source_id = {table}.source_id AND d.host = {table}.host AND d.device = {table}.device""")
 
     gpus = []
     if "gpu" in have:
@@ -397,6 +500,9 @@ def build(cur: Cur, target: str, vcf_target: str) -> dict[str, Any]:
                     g.update(status="no_match", status_vcf="no_match")
                 gpus.append(g)
         _insert(cur, "hcl_gpu", gpus)
+        hw = _match_gpu_devices(cur, grows, target, vcf_target)
+    else:
+        hw = {}
 
     # The HCL decides the CPU status where it matched (host_x drives topology, capacity and the CPU rules).
     cur.execute("""
@@ -420,11 +526,55 @@ def build(cur: Cur, target: str, vcf_target: str) -> dict[str, Any]:
                                              WHEN 'deprecated' THEN 2 ELSE 3 END) AS r
               FROM host_x GROUP BY 1, 2) a
         WHERE a.source_id = cluster_x.source_id AND a.cluster = cluster_x.cluster""")
-    return {"loaded": sorted(have), "hosts": len(out_hosts), "devices": len(devices), "gpus": len(gpus)}
+    return {"loaded": sorted(have), "hosts": len(out_hosts), "devices": len(devices), "gpus": len(gpus), **hw}
 
 
-def _has_column(cur: Cur, table: str, column: str) -> bool:
-    return bool(cur.execute("SELECT count(*) FROM duckdb_columns() WHERE table_name = ? AND column_name = ?", [table, column]).fetchone()[0])
+def _gpu_verdict(m: tuple[list[dict[str, Any]], str] | None, target: str, vcf_target: str) -> tuple[Any, ...]:
+    if not m:
+        return ("no_match", "no_match", None, None, None)
+    hit, how = m
+    rel = sorted({x for r in hit for x in r["releases"]}, key=hcl._release_sort, reverse=True)
+    return (release_status(rel, target), release_status(rel, vcf_target), ", ".join(r["model"] for r in hit[:3]),
+            _rel_text(rel), how + (f" ({len(hit)} entries)" if len(hit) > 1 else ""))
+
+
+def _match_gpu_devices(cur: Cur, grows: list[dict[str, Any]], target: str, vcf_target: str) -> dict[str, int]:
+    """Fill the hcl_* columns of host_gpu_x (physical GPUs) and vm_gpu_x (VM GPU devices)."""
+    memo: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+
+    def verdict(model: str | None, vid: str | None, did: str | None, profile: str | None) -> tuple[Any, ...] | None:
+        key = (model, vid, did, profile)
+        if key not in memo:
+            if did or model:
+                m = match_host_gpu(model, vid, did, grows)
+            else:
+                m = None
+            if not m and profile:
+                tok = gpu_token(profile)
+                hit = match_gpu(tok, grows)
+                m = (hit, "vGPU profile " + profile) if hit else None
+            memo[key] = _gpu_verdict(m, target, vcf_target) if (did or model or profile) else None
+        return memo[key]
+
+    out = {}
+    for table, cols, keys in (("host_gpu_x", "model, vid, did, NULL", ("source_id", "host", "pci")),
+                              ("vm_gpu_x", "model, vid, did, vgpu_profile", ("source_id", "vm_uuid", "vm", "device"))):
+        rows = cur.execute(f"SELECT {', '.join(keys)}, {cols} FROM {table}").fetchall()
+        res = []
+        for r in rows:
+            v = verdict(*r[len(keys):])
+            if v:
+                res.append(dict(zip(keys, r[:len(keys)], strict=True)) | dict(zip(
+                    ("hcl_status", "hcl_status_vcf", "hcl_model", "hcl_releases", "hcl_match"), v, strict=True)))
+        cur.execute(f"CREATE OR REPLACE TEMP TABLE _hcl_g AS SELECT {', '.join(keys)}, hcl_status, hcl_status_vcf, hcl_model, "
+                    f"hcl_releases, hcl_match FROM {table} LIMIT 0")
+        _insert(cur, "_hcl_g", res)
+        on = " AND ".join(f"g.{k} IS NOT DISTINCT FROM {table}.{k}" for k in keys)
+        cur.execute(f"""UPDATE {table} SET hcl_status = g.hcl_status, hcl_status_vcf = g.hcl_status_vcf, hcl_model = g.hcl_model,
+                               hcl_releases = g.hcl_releases, hcl_match = g.hcl_match FROM _hcl_g g WHERE {on}""")
+        cur.execute("DROP TABLE _hcl_g")
+        out[table.replace("_x", "s")] = len(res)
+    return out
 
 
 def _insert(cur: Cur, table: str, rows: list[dict[str, Any]], chunk: int = 500) -> None:

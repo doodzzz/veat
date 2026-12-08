@@ -1,7 +1,7 @@
 """Derived (enriched) tables built from the raw RVTools tables.
 
-``vm_x``, ``host_x``, ``cluster_x`` and ``datastore_x`` are what the rules, the
-capacity views and the inventory grids read. They are rebuilt on every analysis
+``vm_x``, ``host_x``, ``cluster_x`` and ``datastore_x`` (and the device tables ``host_nic_x``,
+``host_hba_x``, ``host_gpu_x``, ``vm_gpu_x``) are what the rules, the capacity views and the inventory grids read. They are rebuilt on every analysis
 run, entirely in SQL, so the cost is a handful of vectorised scans.
 """
 
@@ -82,7 +82,11 @@ c AS (SELECT * EXCLUDE (vm, datacenter, cluster, host, vm_uuid), coalesce(vm_id,
 m AS (SELECT * EXCLUDE (vm, datacenter, cluster, host, vm_uuid), coalesce(vm_id, vm) AS k FROM vm_mem
       QUALIFY row_number() OVER (PARTITION BY source_id, coalesce(vm_id, vm)) = 1),
 t AS (SELECT * EXCLUDE (vm, datacenter, cluster, host, vm_uuid), coalesce(vm_id, vm) AS k FROM vm_tools
-      QUALIFY row_number() OVER (PARTITION BY source_id, coalesce(vm_id, vm)) = 1)
+      QUALIFY row_number() OVER (PARTITION BY source_id, coalesce(vm_id, vm)) = 1),
+gpu AS (
+    SELECT source_id, coalesce(vm_id, vm) AS k, count(*) AS gpus,
+           string_agg(DISTINCT gpu_type || coalesce(' ' || nullif(vgpu_profile, ''), ''), ', ') AS gpu
+    FROM vm_gpu GROUP BY 1, 2)
 SELECT
     v.* EXCLUDE (cluster, template, hw_version),
     coalesce(v.cluster, '{STANDALONE}') AS cluster,
@@ -108,7 +112,7 @@ SELECT
     p.min_free_pct AS guest_min_free_pct, p.guest_cap_mib, p.guest_used_mib,
     coalesce(d.rdms, 0) AS rdms, coalesce(d.thick_disks, 0) AS thick_disks,
     coalesce(d.shared_bus_disks, 0) AS shared_bus_disks,
-    n.adapters, n.networks,
+    n.adapters, n.networks, coalesce(gp.gpus, 0) AS gpus, gp.gpu,
     w.vmw_id, rw.label AS vmw_component, rw.grp AS vmw_group, rw.replaceable AS vmw_replaceable,
     CASE w.score WHEN 3 THEN 'high' WHEN 2 THEN 'medium' WHEN 1 THEN 'low' END AS vmw_confidence, w.evidence AS vmw_evidence
 FROM (SELECT *, coalesce(os_tools, os_config) AS os FROM vm) v
@@ -121,6 +125,7 @@ LEFT JOIN snap s ON s.source_id = v.source_id AND s.k = coalesce(v.vm_id, v.vm)
 LEFT JOIN part p ON p.source_id = v.source_id AND p.k = coalesce(v.vm_id, v.vm)
 LEFT JOIN disk d ON d.source_id = v.source_id AND d.k = coalesce(v.vm_id, v.vm)
 LEFT JOIN nic n ON n.source_id = v.source_id AND n.k = coalesce(v.vm_id, v.vm)
+LEFT JOIN gpu gp ON gp.source_id = v.source_id AND gp.k = coalesce(v.vm_id, v.vm)
 LEFT JOIN vm_vmw w ON w.source_id = v.source_id AND w.k = coalesce(v.vm_id, v.vm)
 LEFT JOIN ref_vmw rw ON rw.id = w.vmw_id;
 """
@@ -175,8 +180,13 @@ WITH load AS (
 nic AS (
     SELECT source_id, host, count(*) AS nics, count(*) FILTER (WHERE coalesce(speed_mbps, 0) > 0) AS nics_up,
            count(*) FILTER (WHERE speed_mbps >= 10000) AS nics_10g, max(speed_mbps) AS max_nic_mbps,
-           string_agg(DISTINCT driver, ', ') AS nic_drivers
+           string_agg(DISTINCT driver, ', ') AS nic_drivers, string_agg(DISTINCT nullif(model, ''), ', ') AS nic_models
     FROM host_nic GROUP BY 1, 2),
+gpu AS (
+    SELECT source_id, host, count(*) AS gpus, string_agg(DISTINCT model, ', ' ORDER BY model) AS gpu_models,
+           sum(memory_mib) AS gpu_memory_mib, string_agg(DISTINCT mode, ', ' ORDER BY mode) AS gpu_modes,
+           sum(coalesce(num_vms, 0)) AS gpu_vms
+    FROM host_gpu_x GROUP BY 1, 2),
 hba AS (SELECT source_id, host, string_agg(DISTINCT driver, ', ') AS hba_drivers FROM host_hba GROUP BY 1, 2),
 vds AS (SELECT source_id, host, count(DISTINCT switch) AS vds_count FROM dvs_host GROUP BY 1, 2),
 vss AS (SELECT source_id, host, count(DISTINCT switch) AS vss_count FROM vswitch GROUP BY 1, 2),
@@ -206,7 +216,8 @@ SELECT
     round(coalesce(l.vcpus_on, 0) / nullif(h.num_cores, 0), 2) AS vcpu_ratio,
     round(coalesce(l.vram_on_mib, 0) / nullif(h.memory_mib, 0), 2) AS mem_ratio,
     coalesce(n.nics, h.num_nics, 0) AS nics, coalesce(n.nics_up, 0) AS nics_up, coalesce(n.nics_10g, 0) AS nics_10g,
-    n.max_nic_mbps, n.nic_drivers, a.hba_drivers,
+    n.max_nic_mbps, n.nic_drivers, n.nic_models, a.hba_drivers,
+    coalesce(g.gpus, 0) AS gpus, g.gpu_models, g.gpu_memory_mib, g.gpu_modes, coalesce(g.gpu_vms, 0) AS gpu_vms,
     coalesce(d.vds_count, 0) AS vds_count, coalesce(s.vss_count, 0) AS vss_count,
     date_diff('day', h.boot_time, x.as_of) AS uptime_days
 FROM host h
@@ -219,8 +230,51 @@ LEFT JOIN ref_cpu r ON r.id = c.ref_id
 LEFT JOIN load l ON l.source_id = h.source_id AND l.host = h.host
 LEFT JOIN nic n ON n.source_id = h.source_id AND n.host = h.host
 LEFT JOIN hba a ON a.source_id = h.source_id AND a.host = h.host
+LEFT JOIN gpu g ON g.source_id = h.source_id AND g.host = h.host
 LEFT JOIN vds d ON d.source_id = h.source_id AND d.host = h.host
 LEFT JOIN vss s ON s.source_id = h.source_id AND s.host = h.host;
+"""
+
+def _hex(col: str) -> str:
+    """A PCI ID as 4 lower-case hex digits ('8086', '0a54'), NULL when empty (CSV readers may have made it a number)."""
+    v = f"lower(regexp_replace(regexp_replace(trim(CAST({col} AS VARCHAR)), '^0[xX]', ''), '\\.0+$', ''))"
+    return f"CASE WHEN coalesce({v}, '') = '' THEN NULL ELSE lpad({v}, 4, '0') END"
+
+
+def _ids(t: str) -> str:
+    return (f"{_hex(t + '.vid')} AS vid, {_hex(t + '.did')} AS did, {_hex(t + '.svid')} AS svid, {_hex(t + '.ssid')} AS ssid")
+
+
+_PCI_IDS = ("CASE WHEN vid IS NOT NULL THEN vid || ':' || coalesce(did, '????') "
+            "|| coalesce(' ' || svid || ':' || coalesce(ssid, '????'), '') END")
+_HCL_COLS = ("NULL::VARCHAR AS hcl_status, NULL::VARCHAR AS hcl_status_vcf, NULL::VARCHAR AS hcl_model, "
+             "NULL::VARCHAR AS hcl_releases, NULL::VARCHAR AS hcl_match")
+
+# Physical adapters and GPUs, one row each, with the Compatibility Guide verdict filled in by hclmatch.build.
+_DEVICES = f"""
+CREATE OR REPLACE TABLE host_nic_x AS
+WITH n AS (SELECT n.* EXCLUDE (cluster, vid, did, svid, ssid), coalesce(n.cluster, '{STANDALONE}') AS cluster, {_ids('n')} FROM host_nic n)
+SELECT *, {_PCI_IDS} AS pci_ids, {_HCL_COLS} FROM n;
+CREATE OR REPLACE TABLE host_hba_x AS
+SELECT b.* EXCLUDE (cluster), coalesce(b.cluster, '{STANDALONE}') AS cluster, {_HCL_COLS}
+FROM host_hba b;
+CREATE OR REPLACE TABLE host_gpu_x AS
+WITH g AS (SELECT g.* EXCLUDE (cluster, vid, did, svid, ssid), coalesce(g.cluster, '{STANDALONE}') AS cluster, {_ids('g')} FROM host_gpu g)
+SELECT *, {_PCI_IDS} AS pci_ids,
+       CASE WHEN graphics_type = 'Shared Direct' THEN 'vGPU'
+            WHEN graphics_type = 'Shared' THEN 'Shared graphics (vSGA)'
+            WHEN coalesce(pt_active, false) THEN 'DirectPath I/O'
+            WHEN coalesce(pt_enabled, false) THEN 'Passthrough enabled'
+            WHEN graphics_type = 'Basic' THEN 'Basic'
+            WHEN graphics_type = 'Direct' THEN 'Direct'
+            ELSE 'Not in use' END AS mode,
+       {_HCL_COLS}
+FROM g;
+CREATE OR REPLACE TABLE vm_gpu_x AS
+SELECT g.* EXCLUDE (cluster, vid, did), coalesce(g.cluster, '{STANDALONE}') AS cluster, {_hex('g.vid')} AS vid, {_hex('g.did')} AS did,
+       lower(g.powerstate) = 'poweredon' AND NOT coalesce(g.template, false) AS is_on,
+       {_HCL_COLS}
+FROM vm_gpu g;
 """
 
 _DATASTORE = """
@@ -256,7 +310,8 @@ WITH agg AS (
            count(DISTINCT cpu_model) AS cpu_models, string_agg(DISTINCT cpu_family, ', ') AS cpu_families,
            string_agg(DISTINCT vendor || ' ' || model, ', ') AS hardware,
            min(vds_count) AS min_vds, max(vss_count) AS max_vss, min(nics_10g) AS min_nics_10g,
-           max(max_nic_mbps) AS max_nic_mbps, min(cpu_status_rank) AS worst_cpu_rank
+           max(max_nic_mbps) AS max_nic_mbps, min(cpu_status_rank) AS worst_cpu_rank,
+           sum(gpus) AS gpus, count(*) FILTER (WHERE gpus > 0) AS gpu_hosts
     FROM (SELECT *, CASE cpu_status_vcf WHEN 'discontinued' THEN 0 WHEN 'not_supported' THEN 0 WHEN 'unknown' THEN 1
                                          WHEN 'deprecated' THEN 2 ELSE 3 END AS cpu_status_rank FROM host_x)
     GROUP BY source_id, cluster),
@@ -266,8 +321,9 @@ ds AS (
     FROM (SELECT DISTINCT dh.source_id, dh.datastore, h.cluster FROM ds_host dh
           JOIN host_x h ON h.source_id = dh.source_id AND h.host = dh.host) h
     JOIN datastore_x d ON d.source_id = h.source_id AND d.name = h.datastore
-    GROUP BY 1, 2)
-SELECT a.*, c.ha_enabled, c.admission_control, c.drs_enabled, c.drs_behavior, c.failover_level,
+    GROUP BY 1, 2),
+gm AS (SELECT source_id, cluster, string_agg(DISTINCT model, ', ' ORDER BY model) AS gpu_models FROM host_gpu_x GROUP BY 1, 2)
+SELECT a.*, gm.gpu_models, c.ha_enabled, c.admission_control, c.drs_enabled, c.drs_behavior, c.failover_level,
        round(a.memory_mib / 1024.0) AS memory_gib,
        round(a.vcpus_on / nullif(a.cores, 0), 2) AS vcpu_ratio,
        round(a.vram_on_mib / nullif(a.memory_mib, 0), 2) AS mem_ratio,
@@ -280,12 +336,13 @@ SELECT a.*, c.ha_enabled, c.admission_control, c.drs_enabled, c.drs_behavior, c.
        round(100 * d.ds_used_mib / nullif(d.ds_capacity_mib, 0), 1) AS ds_used_pct
 FROM agg a
 LEFT JOIN cluster c ON c.source_id = a.source_id AND c.name = a.cluster
-LEFT JOIN ds d ON d.source_id = a.source_id AND d.cluster = a.cluster;
+LEFT JOIN ds d ON d.source_id = a.source_id AND d.cluster = a.cluster
+LEFT JOIN gm ON gm.source_id = a.source_id AND gm.cluster = a.cluster;
 """
 
 
 def build(cur: duckdb.DuckDBPyConnection, ha_failures: int = 1) -> None:
     cur.execute(_CLASSIFY)
     _classify_vmware(cur)
-    for sql in (_VM, _HOST, _DATASTORE, _cluster_sql(int(ha_failures))):
+    for sql in (_VM, _DEVICES, _HOST, _DATASTORE, _cluster_sql(int(ha_failures))):
         cur.execute(sql)

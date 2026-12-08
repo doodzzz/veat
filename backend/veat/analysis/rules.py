@@ -85,10 +85,20 @@ def build(s: dict[str, Any]) -> list[Rule]:
     hcl_dev = f"d.source_id, 'host' AS object_type, d.host AS object, d.datacenter, coalesce(d.cluster, '{STANDALONE}') AS cluster, d.host"
     dev_detail = ("d.kind || ' ' || d.device || ': ' || d.model || coalesce(' (driver ' || d.driver || ')', '') || ' matches ' || "
                   "CASE WHEN starts_with(lower(d.hcl_model), lower(d.hcl_brand)) THEN d.hcl_model ELSE d.hcl_brand || ' ' || d.hcl_model END || ' by ' || d.match || ', listed for ' || coalesce(d.releases, 'no release')")
-    gpu_from = """FROM (SELECT *, unnest(CASE WHEN len(supervisors) = 0 THEN [NULL::VARCHAR] ELSE supervisors END) AS sv FROM hcl_gpu) g"""
-    gpu_cols = ("g.source_id, CASE WHEN g.sv IS NULL THEN 'vm_class' ELSE 'supervisor' END AS object_type, coalesce(g.sv, g.vm_class) AS object, "
-                "NULL AS datacenter, NULL AS cluster, NULL AS host")
-    gpu_detail = "'VM class ' || g.vm_class || ' uses vGPU profile ' || g.profile || coalesce(' (' || g.gpu || ')', '')"
+    # VM classes' vGPU profiles (Supervisor) and the hosts' physical GPUs (VEAT Collector 1.6+) in one shape.
+    gpu_from = f"""FROM (
+        SELECT source_id, CASE WHEN sv IS NULL THEN 'vm_class' ELSE 'supervisor' END AS object_type, coalesce(sv, vm_class) AS object,
+               NULL AS datacenter, NULL AS cluster, NULL AS host,
+               'VM class ' || vm_class || ' uses vGPU profile ' || profile || coalesce(' (' || gpu || ')', '') AS what,
+               hcl_model, releases, status, status_vcf
+        FROM (SELECT *, unnest(CASE WHEN len(supervisors) = 0 THEN [NULL::VARCHAR] ELSE supervisors END) AS sv FROM hcl_gpu)
+        UNION ALL
+        SELECT source_id, 'host', host, datacenter, coalesce(cluster, '{STANDALONE}'), host,
+               'GPU ' || coalesce(pci, '?') || ': ' || coalesce(model, '?') || coalesce(' (' || pci_ids || ')', '') || ', ' || mode,
+               hcl_model, hcl_releases, hcl_status, hcl_status_vcf
+        FROM host_gpu_x) g"""
+    gpu_cols = "g.source_id, g.object_type, g.object, g.datacenter, g.cluster, g.host"
+    gpu_detail = "g.what"
     drv_detail = ("d.kind || ' ' || d.device || ' uses driver ' || d.driver || ' (' || r.family || '). ' || r.note"
                   " || CASE WHEN r.confidence = 'indicative' THEN ' [indicative - confirm in the Broadcom Compatibility Guide]' ELSE '' END")
 
@@ -219,18 +229,18 @@ def build(s: dict[str, Any]) -> list[Rule]:
           ("compat", "vcf"), "review", bcg),
         R("HCL-GPU-NOT-LISTED", f"GPU not listed for ESXi {target} in the Compatibility Guide", "Hardware", "medium",
           f"SELECT {gpu_cols}, {gpu_detail} || ': ' || g.hcl_model || ' is listed for ' || g.releases || ', not ESXi {target}.' AS detail, NULL AS value {gpu_from} WHERE g.status = 'not_listed'",
-          f"The GPU behind the vGPU profile is in the uploaded GPUs list, but not for ESXi {target}.",
+          f"The GPU (a host's physical GPU, or the one behind a VM class's vGPU profile) is in the uploaded GPUs list, but not for ESXi {target}.",
           "Plan a GPU refresh, or keep GPU workloads on a certified release.",
           ("compat",), reference=bcg),
         R("VCF-HCL-GPU-NOT-LISTED", f"GPU not listed for ESXi {vcf_esx} in the Compatibility Guide", "Hardware", "medium",
           f"SELECT {gpu_cols}, {gpu_detail} || ': ' || g.hcl_model || ' is listed for ' || g.releases || ', not ESXi {vcf_esx}.' AS detail, NULL AS value {gpu_from} WHERE g.status_vcf = 'not_listed'",
-          f"The GPU behind the vGPU profile is not listed for ESXi {vcf_esx}; VMs using the profile cannot run on {release['label']}.",
+          f"The GPU is not listed for ESXi {vcf_esx}: GPU workloads on it (vGPU, DirectPath I/O or VM classes using its profiles) are not supported on {release['label']}.",
           "Replace the GPUs or move the GPU workloads before the upgrade.",
           ("vcf",), "remediate", bcg),
         R("HCL-GPU-NO-MATCH", "No HCL Match: GPU", "Hardware", "low",
           f"SELECT {gpu_cols}, {gpu_detail} || ' is not in the uploaded GPUs list.' AS detail, NULL AS value {gpu_from} WHERE g.status = 'no_match'",
-          "The GPU named by the vGPU profile was not found in the uploaded GPUs list.",
-          "Check the GPU model in the Broadcom Compatibility Guide.",
+          "The GPU (matched by PCI device ID, model name or vGPU profile) was not found in the uploaded GPUs list.",
+          "Check the GPU model in the Broadcom Compatibility Guide; GPUs used only for the console are not listed there.",
           ("compat", "vcf"), "review", bcg),
         R("VCF-ESX-MIN", f"ESXi below the minimum source release ({vcf['min_source_esx']})", "Lifecycle", "high",
           f"""SELECT {HOST}, 'Running ESXi ' || esx_label || ' (build ' || coalesce(esx_build::VARCHAR, '?') || '). Upgrade to 8.0 U3 before upgrade, converge or import.' AS detail,
@@ -380,6 +390,20 @@ def build(s: dict[str, Any]) -> list[Rule]:
               FROM vm_x WHERE (rdms > 0 OR shared_bus_disks > 0) AND NOT template""",
           "Guest clusters with physical bus sharing or RDMs need planned handling during host remediation and are not supported on every storage type.",
           "Confirm the clustering design is supported on the target storage and coordinate failover with the application owner.",
+          ("vcf", "health"), "review"),
+        R("VM-GPU-PINNED", "GPU VM cannot be live-migrated", "Availability", "low",
+          """SELECT source_id, 'vm' AS object_type, vm AS object, any_value(datacenter) AS datacenter, any_value(cluster) AS cluster,
+                     any_value(host) AS host,
+                     string_agg(gpu_type || coalesce(' ' || nullif(vgpu_profile, ''), '') || coalesce(' on ' || nullif(model, ''), '')
+                                || CASE WHEN gpu_type = 'vGPU' THEN ' (vGPU vMotion not supported)' ELSE '' END, '; ' ORDER BY device) AS detail,
+                     count(*) AS value
+              FROM vm_gpu_x
+              WHERE NOT coalesce(template, false)
+                AND (gpu_type IN ('DirectPath I/O', 'Dynamic DirectPath I/O') OR (gpu_type = 'vGPU' AND NOT coalesce(vmotion_supported, false)))
+              GROUP BY source_id, vm, coalesce(vm_uuid, vm)""",
+          "A VM holding a GPU through DirectPath I/O, or a vGPU without vMotion support, cannot be vMotioned: every host remediation, "
+          "maintenance or migration needs the VM shut down (or suspended), and DRS cannot balance it.",
+          "Plan downtime windows with the owners, or move to vGPU with vMotion support (enable it on vCenter and use a supported vGPU release).",
           ("vcf", "health"), "review"),
         R("VCF-FT", "Fault Tolerance protected VM", "Availability", "info",
           f"SELECT {VM}, 'FT state: ' || ft_state AS detail, NULL AS value FROM vm_x WHERE lower(ft_state) NOT IN ('notconfigured', '') AND ft_state IS NOT NULL",

@@ -126,13 +126,36 @@ VCD_RP = {  # CPU limit, CPU reservation (MHz), memory limit, memory reservation
 }
 
 
-# vSphere's PCI device names for the demo NIC drivers (VEAT Collector writes them in vNIC "Model").
+# The physical adapter behind each demo NIC driver as VEAT Collector 1.6+ writes it in vNIC: vSphere's PCI device
+# name ("Model"), vendor name, and the VID / DID / SVID / SSID PCI IDs (4 lower-case hex digits).
 NIC_MODELS = {
-    "icen": "Intel(R) Ethernet Controller E810-XXV for SFP", "bnxtnet": "BCM57414 NetXtreme-E 10Gb/25Gb RDMA Ethernet Controller",
-    "qedentv": "QLogic FastLinQ QL41xxx 1/10/25 GbE Ethernet Adapter", "nenic": "Cisco VIC Ethernet NIC",
-    "nmlx5_core": "MT27800 Family [ConnectX-5]", "nmlx4_en": "MT27520 Family [ConnectX-3 Pro]",
-    "i40en": "Intel(R) Ethernet Controller X710 for 10GbE SFP+", "igbn": "Intel(R) I350 Gigabit Network Connection",
+    "icen": ("Ethernet Controller E810-XXV for SFP", "Intel(R)", "8086", "159b", "8086", "0003"),
+    "bnxtnet": ("BCM57414 NetXtreme-E 10Gb/25Gb RDMA Ethernet Controller", "Broadcom Inc. and subsidiaries", "14e4", "16d7", "14e4", "4140"),
+    "qedentv": ("FastLinQ QL41000 Series 10/25/40/50GbE Controller", "QLogic Corp.", "1077", "8070", "1077", "0001"),
+    "nenic": ("VIC Ethernet NIC", "Cisco Systems Inc", "1137", "0043", "1137", "012c"),
+    "nmlx5_core": ("MT27800 Family [ConnectX-5]", "Mellanox Technologies", "15b3", "1017", "15b3", "0007"),
+    "nmlx4_en": ("MT27520 Family [ConnectX-3 Pro]", "Mellanox Technologies", "15b3", "1007", "15b3", "0006"),
+    "i40en": ("Ethernet Controller X710 for 10GbE SFP+", "Intel(R)", "8086", "1572", "8086", "0007"),
+    "igbn": ("I350 Gigabit Network Connection", "Intel(R)", "8086", "1521", "8086", "0001"),
 }
+NIC_COLS = ["Model", "Vendor", "VID", "DID", "SVID", "SSID"]
+
+# ---- VEAT Collector 1.6: GPUs (vHostGPU, vVMGPU). Per cluster (name prefix): the GPU boards of its first hosts.
+# (model as vSphere names it, VID, DID, SVID, SSID, memory MiB, GPUs per board, boards per host, hosts, use)
+GPU_PLAN = {
+    "RUH-PROD-01": ("GA100 [A100 PCIe 80GB]", "10de", "20b5", "10de", "1533", 81920, 1, 2, 3, "vgpu"),
+    "RUH-VDI-01": ("GM107GL [Tesla M10]", "10de", "13bd", "10de", "1160", 8192, 4, 1, 6, "vgpu"),
+    "RUH-DB-01": ("TU104GL [Tesla T4]", "10de", "1eb8", "10de", "12a2", 15360, 1, 1, 2, "passthrough"),
+    "JED-PROD-01": ("GK210GL [Tesla K80]", "10de", "102d", "10de", "106c", 12288, 2, 1, 1, "passthrough"),
+}
+VGPU_PROFILES = {"20b5": ["grid_a100d-20c", "grid_a100d-40c", "grid_a100d-10c"], "13bd": ["grid_m10-2b", "grid_m10-1b", "grid_m10-2q"]}
+VGPU_TYPES = {"20b5": "grid_a100d-1-10c,grid_a100d-10c,grid_a100d-20c,grid_a100d-40c,grid_a100d-80c",
+              "13bd": "grid_m10-0b,grid_m10-1b,grid_m10-2b,grid_m10-1q,grid_m10-2q,grid_m10-4q,grid_m10-8q"}
+HOST_GPU_COLS = ["Host", "Datacenter", "Cluster", "PCI", "Model", "Vendor", "VID", "DID", "SVID", "SSID", "Graphics type",
+                 "Configured type", "Memory MiB", "Passthrough capable", "Passthrough enabled", "Passthrough active", "SR-IOV VFs",
+                 "# VMs", "VMs", "Assignment policy", "Host vGPU profiles"]
+VM_GPU_COLS = ["Device", "Type", "vGPU profile", "Model", "Vendor", "VID", "DID", "PCI", "Custom label", "vMotion supported",
+               "3D renderer", "Graphics memory MiB"]
 
 
 # ---- VEAT Collector 1.3: Supervisor and VPC sheets (headers as the collector writes them, without the VI SDK tail)
@@ -450,9 +473,9 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
                       "Certificate Subject", "Object ID", "UUID"] + TAIL)
     b.sheet("vHBA", ["Host", "Datacenter", "Cluster", "Device", "Type", "Status", "Bus", "Pci", "Driver", "Model",
                      "WWN"] + TAIL)
-    # VEAT Collector also writes the adapter model (vSphere's PCI device name) after Driver, as vHBA does.
-    b.sheet("vNIC", ["Host", "Datacenter", "Cluster", "Network Device", "Driver"] + (["Model"] if collector else [])
-            + ["Speed", "Duplex", "MAC", "Switch", "Uplink port", "PCI", "WakeOn"] + TAIL)
+    # VEAT Collector 1.6+ adds the physical adapter (model, vendor, PCI IDs) after WakeOn.
+    b.sheet("vNIC", ["Host", "Datacenter", "Cluster", "Network Device", "Driver", "Speed", "Duplex", "MAC", "Switch", "Uplink port",
+                     "PCI", "WakeOn"] + (NIC_COLS if collector else []) + TAIL)
     b.sheet("vSwitch", ["Host", "Datacenter", "Cluster", "Switch", "# Ports", "Free Ports", "Promiscuous Mode",
                         "Mac Changes", "Forged Transmits", "Traffic Shaping", "Width", "Peak", "Burst", "Policy",
                         "Reverse Policy", "Notify Switch", "Rolling Order", "Offload", "TSO", "Zero Copy Xmit", "MTU"] + TAIL)
@@ -480,6 +503,8 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
     b.sheet("vLicense", ["Name", "Key", "Labels", "Cost Unit", "Total", "Used", "Expiration Date", "Features"] + TAIL)
     b.sheet("vHealth", ["Name", "Message", "Message type"] + TAIL)
     if collector:
+        b.sheet("vHostGPU", HOST_GPU_COLS + TAIL)
+        b.sheet("vVMGPU", VMH + VM_GPU_COLS + VMT)
         for sheet, headers in WCP_SHEETS:
             b.sheet(sheet, headers + TAIL)
         b.sheet("vMetaData", ["VEAT-Collector major version", "VEAT-Collector version", "xlsx creation datetime", "Server"])
@@ -492,7 +517,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
                       "Fullname": f"VMware vCenter Server {vc_ver} build-{vc_build}", "Product name": "VMware VirtualCenter Server",
                       "Product version": vc_ver[:3], "Product line": "vpx", "Vendor": "VMware, Inc.", **tail})
     if collector:
-        b.add("vMetaData", {"VEAT-Collector major version": "1.3", "VEAT-Collector version": "1.3.0",
+        b.add("vMetaData", {"VEAT-Collector major version": "1.6", "VEAT-Collector version": "1.6.0",
                             "xlsx creation datetime": NOW, "Server": vcenter})
     else:
         b.add("vMetaData", {"RVTools major version": "4.7", "RVTools version": "4.7.1.4", "xlsx version": "2.0",
@@ -571,6 +596,11 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         if c["name"].startswith("RUH-DB-01"):
             for h in c["host_objs"][:2]:
                 h["residual_vss"] = True
+    for c in CLUSTERS:
+        plan = next((v for k, v in GPU_PLAN.items() if c["name"] == k), None)
+        if plan:
+            for h in c["host_objs"][:plan[8]]:
+                h["gpu"] = plan
     hosts[3]["maint"] = True
     hosts[14]["ntpd"] = False
     hosts[21]["ht"] = False
@@ -813,6 +843,8 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
                "OS according to the configuration file": os_cfg, "OS according to the VMware Tools": os_tools,
                "VM ID": vm_id, "VM UUID": vm_uuid, **tail}
         vmh = {"VM": name, "Powerstate": power, "Template": template, "SRM Placeholder": False}
+        if host.get("gpu") and not template and not appliance and not tenant:
+            host.setdefault("gpu_vms", []).append((vmh, vmt, on))
         created = NOW - timedelta(days=rng.randint(20, 3200), minutes=rng.randint(0, 1440))
         b.add("vInfo", {
             **vmh, **vmt, "Config status": cfg_status, "DNS Name": dns if os_tools and on else "",
@@ -935,7 +967,8 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         sw = "vSwitch0" if std else c["net"][4:]
         for ni in range(n_nic):
             down = rng.random() < 0.02
-            b.add("vNIC", {**loc, "Network Device": f"vmnic{ni}", "Driver": drv, **({"Model": NIC_MODELS.get(drv, "")} if collector else {}),
+            b.add("vNIC", {**loc, "Network Device": f"vmnic{ni}", "Driver": drv,
+                           **(dict(zip(NIC_COLS, NIC_MODELS.get(drv, ("",) * 6), strict=True)) if collector else {}),
                            "Speed": 0 if down else speed,
                            "Duplex": not down, "MAC": mac(), "Switch": "vSwitch0" if (std or ni < 0) else sw,
                            "Uplink port": f"uplink{ni + 1}", "PCI": f"0000:{0x18 + ni // 2:02x}:00.{ni % 2}", "WakeOn": False, **tail})
@@ -1082,12 +1115,64 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         b.add("vHealth", {"Name": f"[{d['name']}] decom-{rng.randint(100, 999)}/decom-{rng.randint(100, 999)}_{i}.vmdk",
                           "Message": "Possibly a Zombie vmdk file! Please check.", "Message type": "Zombie", **tail})
     if collector:
+        gpu_rows(b, hosts, tail, random.Random(seed * 7_919 + 61))
         names = {c["name"]: c["cname"] for c in CLUSTERS if not c.get("standalone")}
         for sheet, row in wcp_rows(names, vpc):
             b.add(sheet, {**row, **tail})
     b.close()
     stats.update(hosts=len(hosts), clusters=sum(1 for c in CLUSTERS if not c.get("standalone")), datastores=len(datastores))
     return stats
+
+
+def gpu_rows(b: "Book", hosts: list[dict], tail: dict, grng: random.Random) -> None:
+    """vHostGPU and vVMGPU as VEAT Collector 1.6 writes them: vGPU hosts (A100, M10) share their GPUs with VMs through
+    vGPU profiles, passthrough hosts (T4, K80) hand a whole GPU to one VM (DirectPath I/O), and a few VDI desktops use
+    shared graphics (vSGA). A separate random stream keeps every other sheet unchanged for a given seed."""
+    seen: dict[str, int] = {}
+    for h in hosts:
+        plan = h.get("gpu")
+        if not plan:
+            continue
+        model, vid, did, svid, ssid, mem, per_board, boards, _, use = plan
+        first = did not in seen                 # the first VDI host still runs a vGPU manager without vGPU vMotion
+        seen[did] = seen.get(did, 0) + 1
+        loc = {"Host": h["name"], "Datacenter": h["dc"], "Cluster": h["cluster"]}
+        gpus = [f"0000:{0x3b + 0x40 * bd:02x}:{gi:02x}.0" for bd in range(boards) for gi in range(per_board)]
+        users: dict[str, list[str]] = {g: [] for g in gpus}
+        candidates = list(h.get("gpu_vms", []))
+        grng.shuffle(candidates)
+        if use == "vgpu":
+            per_gpu = 4
+            if did == "13bd":                   # two desktops per VDI host use 3D on the host GPU (vSGA)
+                for vmh, vmt, on in candidates[:2]:
+                    b.add("vVMGPU", {**vmh, **vmt, "Device": "Video card ", "Type": "Shared graphics (vSGA)",
+                                     "3D renderer": "Hardware", "Graphics memory MiB": 256})
+                candidates = candidates[2:]
+            for i, (vmh, vmt, on) in enumerate(candidates[:len(gpus) * per_gpu]):
+                gpu = gpus[i % len(gpus)]
+                prof = grng.choice(VGPU_PROFILES[did])
+                if on:
+                    users[gpu].append(vmh["VM"])
+                b.add("vVMGPU", {**vmh, **vmt, "Device": "PCI device 0", "Type": "vGPU", "vGPU profile": prof,
+                                 "Model": model if on else "", "Vendor": "NVIDIA Corporation" if on else "",
+                                 "VID": vid if on else "", "DID": did if on else "", "PCI": gpu if on else "",
+                                 "vMotion supported": not (first and did == "13bd")})
+        else:
+            for gpu, (vmh, vmt, on) in zip(gpus, candidates, strict=False):
+                users[gpu].append(vmh["VM"])
+                b.add("vVMGPU", {**vmh, **vmt, "Device": "PCI device 0", "Type": "DirectPath I/O", "Model": model,
+                                 "Vendor": "NVIDIA Corporation", "VID": vid, "DID": did, "PCI": gpu})
+        for gpu in gpus:
+            vms = sorted(users[gpu])
+            b.add("vHostGPU", {**loc, "PCI": gpu, "Model": model, "Vendor": "NVIDIA Corporation", "VID": vid, "DID": did,
+                               "SVID": svid, "SSID": ssid,
+                               "Graphics type": "Shared Direct" if use == "vgpu" else "",
+                               "Configured type": "Shared Direct" if use == "vgpu" else "",
+                               "Memory MiB": mem, "Passthrough capable": True, "Passthrough enabled": use != "vgpu",
+                               "Passthrough active": use != "vgpu", "SR-IOV VFs": 20 if did == "20b5" else 0,
+                               "# VMs": len(vms), "VMs": ", ".join(vms),
+                               "Assignment policy": "Performance" if use == "vgpu" else "",
+                               "Host vGPU profiles": VGPU_TYPES.get(did, "") if use == "vgpu" else "", **tail})
 
 
 def main() -> None:

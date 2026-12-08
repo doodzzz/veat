@@ -26,8 +26,8 @@ interface CatInfo {
 const HINT: Record<Cat, string> = {
   server: "Servers are matched by vendor, model and CPU series (RVTools vHost Vendor / Model / CPU Model).",
   cpu: "Host CPUs are mapped to a CPU series from their model number (for example Gold 6338 → Gold 6300/5300).",
-  io: "HBAs are matched by model (vHBA Model); NICs too when the export carries NIC models (VEAT Collector vNIC Model).",
-  gpu: "GPUs are matched through the vGPU profiles of VM classes (VEAT Collector exports).",
+  io: "HBAs are matched by model (vHBA Model); NICs by model and vendor (VEAT Collector 1.6+ vNIC). A list that adds VID, DID, SVID and SSID columns is matched by PCI IDs first.",
+  gpu: "Host GPUs are matched by PCI device ID, then by model name (VEAT Collector 1.6+ vHostGPU); VM vGPU and VM class profiles by the GPU they name.",
 };
 
 const list = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v ?? ""));
@@ -48,6 +48,7 @@ const COLS: Record<Cat, Col[]> = {
   io: [
     { key: "brand", label: "Brand" }, { key: "model", label: "Model", render: (r) => <b>{r.model}</b> },
     { key: "device_type", label: "Device type", value: (r) => list(r.device_type) },
+    { key: "ids", label: "PCI IDs", value: (r) => list(r.ids), hidden: true },
     { key: "releases", label: "Supported releases", value: (r) => list(r.releases) },
     { key: "restricted", label: "Restricted", value: (r) => (r.restricted ? "Restricted" : ""), render: (r) => (r.restricted ? <Badge status="review" text="Restricted" /> : null) },
   ],

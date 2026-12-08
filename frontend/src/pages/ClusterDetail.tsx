@@ -6,7 +6,7 @@ import { DataTable } from "../components/Table";
 import { RoleTags } from "../components/roles";
 import { SupervisorChips } from "../components/supervisor";
 import { Badge, Card, ErrorBox, Loading, PageHead, Tile, tone, toneColor } from "../components/ui";
-import { gib, int, pct, plural, ratio, speed, tib } from "../format";
+import { gib, int, mib, pct, plural, ratio, speed, tib } from "../format";
 import { usePid, useProject, useView } from "../hooks";
 
 interface Detail {
@@ -17,9 +17,18 @@ interface Detail {
   findings: Row[];
   vm_summary: Row;
   os: Row[];
+  /** Physical NICs and HBAs (VEAT Collector 1.6+ adds the NIC model, vendor and PCI IDs). */
+  adapters: Row[];
+  /** Physical GPUs (VEAT Collector 1.6+). */
+  gpus: Row[];
 }
 
 const short = (fqdn: string) => fqdn.split(".")[0];
+const dash = <span className="muted">–</span>;
+const hclBadge = (status: unknown, r: Row) => (status
+  ? <span title={r.hcl_model ? `${r.hcl_model}${r.hcl_releases ? ` · listed for ${r.hcl_releases}` : ""}${r.hcl_match ? ` · by ${r.hcl_match}` : ""}` : undefined}>
+      <Badge status={status} /></span>
+  : dash);
 
 /** Three-column relationship diagram: virtual switches - hosts - datastores. Hover a node to trace its links. */
 function Relationships({ d }: { d: Detail }) {
@@ -172,11 +181,54 @@ export default function ClusterDetail() {
             { key: "memory_usage_pct", label: "Memory used %", render: (h) => <Meter value={h.memory_usage_pct} warn={s.host_mem_warn} crit={s.host_mem_crit} /> },
             { key: "vms_on", label: "VMs", num: true, render: (h) => int(h.vms_on) },
             { key: "esx_label", label: "ESXi", className: "nowrap" },
-            { key: "uplinks", label: "Uplinks", className: "nowrap", value: (h) => `${h.nics} × ${h.nic_drivers} · ${speed(h.max_nic_mbps)}` },
+            { key: "uplinks", label: "Uplinks", className: "nowrap", value: (h) => `${h.nics} × ${h.nic_drivers} · ${speed(h.max_nic_mbps)}`,
+              title: (h) => h.nic_models ?? undefined },
+            ...(c.gpus ? [{ key: "gpus", label: "GPUs", className: "nowrap", value: (h: Row) => (h.gpus ? `${h.gpus} × ${h.gpu_models}` : ""),
+              render: (h: Row) => (h.gpus ? <span title={h.gpu_modes ?? undefined}>{h.gpus} × {h.gpu_models}</span> : dash) }] : []),
             { key: "cpu_status", label: `CPU on ${s.target_version}`, render: (h) => <Badge status={h.cpu_status} /> },
             { key: "verdict", label: "VCF 9.1", render: (h) => <Badge status={h.verdict} /> },
           ]} />
         </Card>
+
+        <Card title="Physical adapters" hint={`${plural(data.adapters.filter((a) => a.kind === "NIC").length, "NIC")} and ${plural(data.adapters.filter((a) => a.kind === "HBA").length, "storage adapter")}; model, vendor and PCI IDs come from VEAT Collector 1.6+`} flush>
+          <DataTable rows={data.adapters} rowKey={(a) => `${a.host}|${a.kind}|${a.device}`} csv={`${c.cluster}-adapters`} search maxHeight={420} cols={[
+            { key: "host", label: "Host", className: "nowrap", render: (a) => short(a.host), value: (a) => a.host },
+            { key: "device", label: "Device", className: "nowrap", render: (a) => <><b>{a.device}</b> <span className="muted">{a.kind}</span></> },
+            { key: "model", label: "Model", className: "clip", title: (a) => a.model ?? undefined,
+              render: (a) => (a.model ? <>{a.model}{a.vendor && <div className="muted" style={{ fontSize: 12 }}>{a.vendor}</div>}</> : dash) },
+            { key: "vendor", label: "Vendor", hidden: true },
+            { key: "pci_ids", label: "PCI IDs", className: "mono nowrap", title: () => "VID:DID SVID:SSID", render: (a) => a.pci_ids ?? dash },
+            { key: "driver", label: "Driver", className: "nowrap" },
+            { key: "speed_mbps", label: "Speed / type", className: "nowrap", value: (a) => a.speed_mbps ?? a.switch,
+              render: (a) => (a.kind === "NIC"
+                ? <>{speed(a.speed_mbps)}{a.switch && <div className="muted" style={{ fontSize: 12 }}>{a.switch}</div>}</>
+                : a.switch ?? dash) },
+            { key: "switch", label: "Switch", hidden: true, value: (a) => (a.kind === "NIC" ? a.switch : null) },
+            { key: "pci", label: "PCI address", className: "mono", hidden: true },
+            { key: "hcl_status", label: `HCL ${s.target_version}`, render: (a) => hclBadge(a.hcl_status, a) },
+            { key: "hcl_status_vcf", label: "HCL VCF 9.1", render: (a) => hclBadge(a.hcl_status_vcf, a) },
+            { key: "hcl_model", label: "HCL entry", hidden: true },
+          ]} />
+        </Card>
+
+        {data.gpus.length > 0 && (
+          <Card title="GPUs" hint={`${plural(data.gpus.length, "GPU")} in ${plural(new Set(data.gpus.map((g) => g.host)).size, "host")}`} flush
+            actions={<Link to={`${base}/gpus`}>All GPUs</Link>}>
+            <DataTable rows={data.gpus} rowKey={(g) => `${g.host}|${g.pci}`} csv={`${c.cluster}-gpus`} maxHeight={420} cols={[
+              { key: "host", label: "Host", className: "nowrap", render: (g) => short(g.host), value: (g) => g.host },
+              { key: "pci", label: "PCI address", className: "mono nowrap" },
+              { key: "model", label: "Model", className: "clip", title: (g) => g.model ?? undefined,
+                render: (g) => <>{g.model}{g.pci_ids && <div className="muted mono" style={{ fontSize: 11.5 }}>{g.pci_ids}</div>}</> },
+              { key: "pci_ids", label: "PCI IDs", hidden: true },
+              { key: "mode", label: "Used as", className: "nowrap" },
+              { key: "memory_mib", label: "Memory", num: true, render: (g) => mib(g.memory_mib) },
+              { key: "num_vms", label: "VMs", num: true, render: (g) => int(g.num_vms) },
+              { key: "vms", label: "VM names", className: "clip", title: (g) => g.vms ?? undefined, render: (g) => g.vms || dash },
+              { key: "hcl_status", label: `HCL ${s.target_version}`, render: (g) => hclBadge(g.hcl_status, g) },
+              { key: "hcl_status_vcf", label: "HCL VCF 9.1", render: (g) => hclBadge(g.hcl_status_vcf, g) },
+            ]} />
+          </Card>
+        )}
 
         <div className="grid g2">
           <Card title="Findings in this cluster" hint="All tracks, most severe first" flush>

@@ -154,6 +154,13 @@ def networking(pid: str, prefix: int = Query(24, ge=8, le=30)) -> Json:
     return Json(network.overview(cur, prefix))
 
 
+@router.get("/gpus")
+def gpus(pid: str) -> Json:
+    """Physical GPUs of the hosts and GPU devices of the VMs (VEAT Collector 1.6+)."""
+    cur, _ = reader(pid)
+    return Json(queries.gpus(cur))
+
+
 # --- VMware Cloud Director tenants ----------------------------------------------------------------
 
 @router.get("/supervisors")
@@ -257,8 +264,8 @@ def _grid_args(entity: str, track: str | None) -> tuple[str, list] | None:
 
 @router.get("/inventory")
 def inventory_types(pid: str) -> Json:
-    get_project(pid)
-    return Json(grid.describe())
+    stats = get_project(pid)["stats"]
+    return Json(grid.describe(gpus=bool(stats.get("gpus") or stats.get("vm_gpus"))))
 
 
 @router.get("/grid/{entity}")

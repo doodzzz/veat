@@ -59,7 +59,7 @@ class Tab:
     table: str
     columns: tuple[Column, ...]
     required: bool = False
-    # Written only by VEAT Collector (Supervisors and VPCs): an RVTools export never has it, so its absence is normal.
+    # Written only by VEAT Collector (Supervisors, VPCs, GPUs): an RVTools export never has it, so its absence is normal.
     collector_only: bool = False
 
     @property
@@ -386,6 +386,11 @@ switch; s; Switch
 uplink_port; s; Uplink port
 pci; s; PCI
 model; s; Model|NIC Model|Device Model
+vendor; s; Vendor
+vid; s; VID
+did; s; DID
+svid; s; SVID
+ssid; s; SSID
 """),
     _tab("vSwitch", "vswitch", """
 host; s; Host
@@ -540,6 +545,49 @@ xlsx_version; s; xlsx version
 server; s; Server
 execution_time; s; ExecutionTime|Execution Time|xlsx creation datetime
 """),
+    # ---- VEAT Collector 1.6+: the physical GPUs of the hosts and the GPU devices of the VMs. PCI IDs: 4 hex digits.
+    _tab("vHostGPU", "host_gpu", """
+host; s; Host
+datacenter; s; Datacenter
+cluster; s; Cluster
+pci; s; PCI
+model; s; Model
+vendor; s; Vendor
+vid; s; VID
+did; s; DID
+svid; s; SVID
+ssid; s; SSID
+graphics_type; s; Graphics type
+configured_type; s; Configured type
+memory_mib; f; Memory MiB
+pt_capable; b; Passthrough capable
+pt_enabled; b; Passthrough enabled
+pt_active; b; Passthrough active
+sriov_vfs; i; SR-IOV VFs
+num_vms; i; # VMs
+vms; s; VMs
+assignment_policy; s; Assignment policy
+host_vgpu_profiles; s; Host vGPU profiles
+""" + _SDK, collector_only=True),
+    _tab("vVMGPU", "vm_gpu", """
+vm; s; VM
+powerstate; s; Powerstate
+template; b; Template
+device; s; Device
+gpu_type; s; Type
+vgpu_profile; s; vGPU profile
+model; s; Model
+vendor; s; Vendor
+vid; s; VID
+did; s; DID
+pci; s; PCI
+custom_label; s; Custom label
+vmotion_supported; b; vMotion supported
+renderer_3d; s; 3D renderer
+graphics_memory_mib; f; Graphics memory MiB
+os_config; s; OS according to the configuration file
+os_tools; s; OS according to the VMware Tools
+""" + _VM_LOC + _SDK, collector_only=True),
     # ---- VEAT Collector 1.3+: vSphere Supervisors and the NSX VPCs vCenter shows. Lists are ", "-separated.
     _wcp("vSupervisor", "sv", """
 supervisor; s; Supervisor
@@ -737,7 +785,9 @@ vpc_profiles; s; VPC connectivity profiles
 )
 
 # The Supervisor/VPC tables, for code that treats them as a group.
-WCP_TABLES = tuple(t.table for t in TABS if t.collector_only)
+WCP_TABLES = tuple(t.table for t in TABS if t.collector_only and t.table.startswith(("sv", "nsx_")))
+# The GPU tables (VEAT Collector 1.6+).
+GPU_TABLES = ("host_gpu", "vm_gpu")
 
 BY_TABLE: dict[str, Tab] = {t.table: t for t in TABS}
 

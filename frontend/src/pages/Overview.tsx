@@ -74,6 +74,10 @@ function OverviewBody() {
             <Tile label="vSphere Supervisors" value={int(project.stats.supervisors ?? 0)}
               foot={<Link to={`${base}/supervisors`}>{int(project.stats.vpcs ?? 0)} NSX VPCs · details</Link>} />
           )}
+          {Boolean(project.stats.gpus || project.stats.vm_gpus) && (
+            <Tile label="GPUs" value={int(project.stats.gpus ?? 0)}
+              foot={<Link to={`${base}/gpus`}>{int(project.stats.vm_gpus ?? 0)} VM GPU devices · details</Link>} />
+          )}
         </div>
 
         <div className="grid g3">

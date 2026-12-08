@@ -70,6 +70,9 @@ export interface ProjectStats {
   /** vSphere Supervisors and NSX VPCs (VEAT Collector 1.3+ exports only). */
   supervisors?: number;
   vpcs?: number;
+  /** Physical GPUs of the hosts and GPU devices of the VMs (VEAT Collector 1.6+ exports only). */
+  gpus?: number;
+  vm_gpus?: number;
   refpack?: string;
   target_version?: string;
   analysis_seconds?: number;
