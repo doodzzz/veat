@@ -2117,3 +2117,12 @@ button.link {
 .field-error.soft {
   color: var(--ink-2);
 }
+
+/* About (Administration › About): the picture is shown at its own size, like VEAT Collector's. */
+.about-card { max-width: 720px; }
+.about { display: flex; gap: 24px; align-items: center; }
+.about-img { width: 96px; height: 96px; max-width: none; flex: none; }
+.about-title { margin: 0; font-size: 20px; line-height: 28px; }
+.about-title .ver { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 6px; }
+.about-credit { margin: 8px 0 6px; font-size: 15px; }
+.about .small { font-size: 13px; margin: 0; }

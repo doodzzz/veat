@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.10.0
+
+**NVMe Memory Tiering assessment, the vSAN SSD and Memory Tiering lists, and an About page**
+
+* **Explore › Memory tiering** (next to GPUs): can each cluster turn on NVMe Memory Tiering with the NVMe devices its
+  hosts already have? Rules from Broadcom's vSphere 9.1 *Memory Tiering over NVMe* documentation (reference pack
+  2026.12.3, `vcf.memory_tiering`):
+  * **Hardware**: per host, a local NVMe device that vSAN, a VMFS datastore or ESX does not use (or whose partitions
+    can be deleted), on the Compatibility Guide's Memory Tiering list for the target release, at least DRAM x the
+    ratio in size (the tier is capped at 4 TB); persistent memory blocks; one device only is noted (VCF 9.1 mirrors
+    two in software, 9.0 needs a RAID controller); ESX below 9.0 is noted (the VCF upgrade brings it).
+  * **Workload fit**: active memory against Broadcom's 50% of DRAM, and the running VMs that stay in DRAM (Fault
+    Tolerance, latency sensitivity high, DirectPath I/O, vGPU, more than 512 GB and 64 vCPUs).
+  * **Capacity gain**: DRAM + NVMe tier at the chosen DRAM : NVMe ratio (25-400%, default 1 : 1), the vRAM each
+    cluster could run with the project's HA host failures, within the active-memory guideline and without overcommit,
+    and the gain over today.
+  * Verdict per cluster (ready, review, partly ready, not ready) and host; tabs for clusters (with a drawer), hosts,
+    NVMe devices, VMs kept in DRAM, and how it is judged with the sources. CSV on every table; workbook sheets
+    *Memory tiering* and *Host disks*; bundle CSVs `memory-tiering-clusters`, `-hosts`, `-nvme-devices`, `-dram-vms`.
+* **VEAT Collector 1.7 host disks**: the new vHostDisk sheet (every local disk and NVMe device: size, transport,
+  adapter, partitions, what uses it, VMFS datastores, vSAN role, memory tier) and the vHost memory tiering columns
+  are imported. Inventory › Storage › **Host disks & NVMe**. RVTools and older collector exports list the NVMe
+  adapters only (vHBA): the page says so and treats size and use as unknown.
+* **Update HCL** takes two more of the guide's exports: **vSAN SSD** and **Memory Tiering** (samples for ESXi 9.1 +
+  9.0 in `examples/hcl/`). Host disks are matched by model (SED / FIPS variants of the same drive included, else
+  product code with the same capacity and duty); a drive on the vSAN SSD list but not on the Memory Tiering list is
+  *not listed* for tiering. Exports in "ESXi 9.0 (vSAN 9.0)" form are read as 9.0.
+* **Administration › About** (also in the user menu): version, "VEAT is Designed and Maintained by (Abdullah)²" with
+  the AA2 picture at its own 96 x 96 size, and the third-party licences, as in VEAT Collector.
+* The demo generator writes host disks for every cluster (and NVMe adapters in vHBA for RVTools exports too).
+* Engine 7 (projects are re-analysed when opened). 238 tests (new `test_memtier.py`).
+
 ## 1.9.0
 
 **VCF 9.1.2 (GA 24 November 2026) as a target, and what it changes for convergence, import and sizing**

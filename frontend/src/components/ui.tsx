@@ -12,6 +12,7 @@ const TONES: Record<string, string> = {
   ready: "good", supported: "good", pass: "good", verified: "good", poweredon: "good",
   fits: "good", fits_with_warnings: "warn", does_not_fit: "crit", warn: "warn", fix_first: "serious",
   listed: "good", confirm: "warn", not_listed: "crit", hcl: "good",
+  active: "good", partial: "warn", not_ready: "crit",
 };
 
 const LABELS: Record<string, string> = {
@@ -20,6 +21,7 @@ const LABELS: Record<string, string> = {
   na: "N/A", open: "Open", pass: "Pass", fail: "Fail", warn: "Warning",
   fits: "Fits", fits_with_warnings: "Fits with warnings", does_not_fit: "Does not fit", fix_first: "Fix first",
   listed: "Listed", confirm: "Confirm with vendor", not_listed: "Not listed", no_match: "No HCL Match", hcl: "HCL",
+  active: "Active", partial: "Partly ready", not_ready: "Not ready",
 };
 
 export const tone = (status: unknown) => TONES[String(status ?? "").toLowerCase()] ?? "neutral";

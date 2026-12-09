@@ -322,6 +322,36 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         cluster:Cluster
         -pci:PCI
         """), "host", "Storage"),
+    Entity("host_disks", "Host disks & NVMe", "host_disk_x", _cols("""
+        host:Host
+        model:Model
+        nvme:NVMe:bool
+        capacity_mib:Size:mib
+        used_by:Used by
+        transport:Transport
+        -device:Device
+        -display_name:Display name
+        -adapter:Adapter
+        -driver:Driver
+        -vendor:Vendor
+        -revision:Revision
+        -serial:Serial number
+        -local:Local:bool
+        -ssd:SSD:bool
+        -partitions:Partitions:int
+        datastores:Datastores
+        vsan:vSAN
+        -memory_tier:Memory tier:bool
+        mt_status:Memory Tiering list:status
+        -mt_model:Memory Tiering entry
+        -mt_match:Memory Tiering match
+        ssd_status:vSAN SSD list:status
+        -ssd_model:vSAN SSD entry
+        -ssd_tiers:vSAN tiers
+        cluster:Cluster
+        -datacenter:Datacenter
+        -data_source:From
+        """), "host", "Storage"),
     Entity("host_gpus", "Host GPUs", "host_gpu_x", _cols("""
         host:Host
         pci:PCI address

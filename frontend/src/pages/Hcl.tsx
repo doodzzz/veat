@@ -8,7 +8,7 @@ import type { Col } from "../components/Table";
 import { Badge, Banner, Card, ErrorBox, Loading, Modal, PageHead, Spinner, Tabs, useDebounced } from "../components/ui";
 import { dateTime, int } from "../format";
 
-type Cat = "server" | "cpu" | "io" | "gpu";
+type Cat = "server" | "cpu" | "io" | "gpu" | "ssd" | "memtier";
 
 interface CatInfo {
   category: Cat;
@@ -28,6 +28,8 @@ const HINT: Record<Cat, string> = {
   cpu: "Host CPUs are mapped to a CPU series from their model number (for example Gold 6338 → Gold 6300/5300).",
   io: "HBAs are matched by model (vHBA Model); NICs by model and vendor (VEAT Collector 1.6+ vNIC). A list that adds VID, DID, SVID and SSID columns is matched by PCI IDs first.",
   gpu: "Host GPUs are matched by PCI device ID, then by model name (VEAT Collector 1.6+ vHostGPU); VM vGPU and VM class profiles by the GPU they name.",
+  ssd: "Host flash devices are matched by model (VEAT Collector 1.7+ vHostDisk). It also tells a drive that is on the vSAN SSD list but not on the Memory Tiering list apart from one the guide does not know.",
+  memtier: "NVMe devices are matched by model for the Memory tiering assessment (VEAT Collector 1.7+ vHostDisk; RVTools exports list only the NVMe adapters, matched more strictly). Listed devices meet Broadcom's class for the NVMe tier.",
 };
 
 const list = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v ?? ""));
@@ -55,6 +57,15 @@ const COLS: Record<Cat, Col[]> = {
   gpu: [
     { key: "model", label: "GPU model", render: (r) => <b>{r.model}</b> }, { key: "partner", label: "Partner" },
     { key: "device_id", label: "Device ID", className: "mono" },
+    { key: "releases", label: "Supported releases", value: (r) => list(r.releases) },
+  ],
+  ssd: [
+    { key: "partner", label: "Partner" }, { key: "model", label: "Model", render: (r) => <b>{r.model}</b> },
+    { key: "tiers", label: "Tier", value: (r) => list(r.tiers), className: "wrap sub" },
+    { key: "releases", label: "Supported releases", value: (r) => list(r.releases) },
+  ],
+  memtier: [
+    { key: "partner", label: "Partner" }, { key: "model", label: "Model", render: (r) => <b>{r.model}</b> },
     { key: "releases", label: "Supported releases", value: (r) => list(r.releases) },
   ],
 };
@@ -165,7 +176,7 @@ export default function Hcl() {
           In the <a href="https://compatibilityguide.broadcom.com/" target="_blank" rel="noreferrer">Broadcom Compatibility Guide</a>, open the
           category, select the releases you assess under <b>Product Release Version</b> (for example ESXi 9.1 and 9.0; include older releases to
           tell "not listed for 9.1" from "not in the list"), click <b>Export to CSV</b> and upload the file here unchanged. An upload replaces that
-          category for every project. Where a list has an entry for a host's server, CPU, adapter or GPU, it decides that item's status;
+          category for every project. Where a list has an entry for a host's server, CPU, adapter, GPU or disk, it decides that item's status;
           anything a list does not cover is reported as <b>No HCL Match</b>.
         </Banner>
         <div className="grid g2">

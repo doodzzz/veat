@@ -158,6 +158,37 @@ VM_GPU_COLS = ["Device", "Type", "vGPU profile", "Model", "Vendor", "VID", "DID"
                "3D renderer", "Graphics memory MiB"]
 
 
+# ---- VEAT Collector 1.7: host disks (vHostDisk) and the NVMe adapters every export lists in vHBA. Per cluster (name
+# prefix): the NVMe devices of every host as (vSphere device model, capacity GB, use, PCI name of the adapter),
+# use = free | vmfs (a local datastore) | vsan (vSAN ESA) | tier (an NVMe memory tier, first host only); and the
+# boot device (model, GB, NVMe?). Deterministic: no random stream.
+P5600 = "NVMe Datacenter SSD [3DNAND] SE/ME U.2 (P4510/P4610/P5510/P5520/P5600)"
+DISK_PLAN = {
+    "RUH-PROD-01": ([("Dell Ent NVMe P5600 MU U.2 3.2TB", 3200, "free", P5600)] * 2, ("Dell BOSS-N1", 480, False)),
+    "RUH-PROD-02": ([("MO001600KXPTR", 1600, "free", "NVMe SSD Controller CM6")], ("HPE NS204i-p Gen10+ Boot Controller", 480, True)),
+    "RUH-DB-01": ([("Dell Ent NVMe P5620 MU U.2 1.6TB", 1600, "vmfs", "NVMe Datacenter SSD [3DNAND] SE/ME U.2 (P5620)")],
+                  ("Dell BOSS-S1", 240, False)),
+    "RUH-VDI-01": ([], ("Micron_5300_MTFDDAV240TDS", 240, False)),
+    "RUH-MGMT-01": ([("KCM6XVUL3T20", 3200, "vsan", "NVMe SSD Controller CM6")] * 4, ("Lenovo M.2 SATA 480GB SSD", 480, False)),
+    "JED-PROD-01": ([("Dell Ent NVMe CM6 RI 1.92TB", 1920, "free", "NVMe SSD Controller CM6")], ("Dell BOSS-S1", 240, False)),
+    "JED-EDGE-01": ([("Dell Ent NVMe CM6 MU 1.6TB", 1600, "free", "NVMe SSD Controller CM6")] * 2, ("Dell BOSS-S2", 480, False)),
+    "JED-DMZ-01": ([], ("HP EG0600FBDSR", 600, False)),
+}
+HOST_DISK_COLS = ["Host", "Datacenter", "Cluster", "Device", "Display name", "NVMe", "Local", "SSD", "Transport", "Adapter",
+                  "Adapter model", "Driver", "Vendor", "Model", "Revision", "Serial #", "Capacity MiB", "Block size",
+                  "Oper. State", "Partitions", "Used by", "Datastores", "vSAN", "Memory tier"]
+TIER_COLS = ["Memory Tier NVMe MiB", "Memory Tier NVMe %", "Persistent Memory MiB"]
+
+
+def disk_plan(c: dict) -> tuple[list, tuple] | None:
+    return next((v for k, v in DISK_PLAN.items() if c["name"].startswith(k)), None)
+
+
+def tier_active(h: dict) -> bool:
+    """The first JED-EDGE-01 host runs the 8.0 Update 3 tech preview of NVMe memory tiering (25%)."""
+    return h["c"]["name"].startswith("JED-EDGE-01") and h is h["c"]["host_objs"][0]
+
+
 # ---- VEAT Collector 1.3: Supervisor and VPC sheets (headers as the collector writes them, without the VI SDK tail)
 WCP_SHEETS = [
     ("vSupervisor", ["Supervisor", "Supervisor ID", "Config status", "Kubernetes status", "Kubernetes version",
@@ -461,7 +492,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
     b.sheet("vHost", ["Host", "Datacenter", "Cluster", "Config status", "Compliance Check State",
                       "in Maintenance Mode", "in Quarantine Mode", "vSAN Fault Domain Name", "CPU Model", "Speed",
                       "HT Available", "HT Active", "# CPU", "Cores per CPU", "# Cores", "CPU usage %", "# Memory",
-                      "Memory Tiering Type", "Memory usage %", "Console", "# NICs", "# HBAs", "# VMs total", "# VMs",
+                      "Memory Tiering Type"] + (TIER_COLS if collector else []) + ["Memory usage %", "Console", "# NICs", "# HBAs", "# VMs total", "# VMs",
                       "VMs per Core", "# vCPUs", "vCPUs per Core", "vRAM", "VM Used memory", "VM Memory Swapped",
                       "VM Memory Ballooned", "VMotion support", "Storage VMotion support", "Current EVC", "Max EVC",
                       "Assigned License(s)", "ATS Heartbeat", "ATS Locking", "Current CPU power man. policy",
@@ -503,6 +534,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
     b.sheet("vLicense", ["Name", "Key", "Labels", "Cost Unit", "Total", "Used", "Expiration Date", "Features"] + TAIL)
     b.sheet("vHealth", ["Name", "Message", "Message type"] + TAIL)
     if collector:
+        b.sheet("vHostDisk", HOST_DISK_COLS + TAIL)
         b.sheet("vHostGPU", HOST_GPU_COLS + TAIL)
         b.sheet("vVMGPU", VMH + VM_GPU_COLS + VMT)
         for sheet, headers in WCP_SHEETS:
@@ -938,7 +970,8 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
             "Compliance Check State": "", "in Maintenance Mode": h["maint"], "in Quarantine Mode": False,
             "vSAN Fault Domain Name": "", "CPU Model": h["cpu"], "Speed": c["mhz"], "HT Available": True,
             "HT Active": h["ht"], "# CPU": c["sockets"], "Cores per CPU": c["cores"], "# Cores": h["cores"],
-            "CPU usage %": 0 if h["maint"] else h["cpu_pct"], "# Memory": h["ram_mib"], "Memory Tiering Type": "",
+            "CPU usage %": 0 if h["maint"] else h["cpu_pct"], "# Memory": h["ram_mib"],
+            **(tier_cols(h) if collector else {"Memory Tiering Type": ""}),
             "Memory usage %": 2 if h["maint"] else h["mem_pct"], "Console": 0, "# NICs": c["nic"][2], "# HBAs": n_hba + 1,
             "# VMs total": len(h["vms"]), "# VMs": len(on_vms), "VMs per Core": round(len(on_vms) / h["cores"], 2),
             "# vCPUs": vcpus, "vCPUs per Core": round(vcpus / h["cores"], 2), "vRAM": vram,
@@ -1114,6 +1147,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         d = rng.choice(datastores)
         b.add("vHealth", {"Name": f"[{d['name']}] decom-{rng.randint(100, 999)}/decom-{rng.randint(100, 999)}_{i}.vmdk",
                           "Message": "Possibly a Zombie vmdk file! Please check.", "Message type": "Zombie", **tail})
+    host_disk_rows(b, hosts, tail, collector)
     if collector:
         gpu_rows(b, hosts, tail, random.Random(seed * 7_919 + 61))
         names = {c["name"]: c["cname"] for c in CLUSTERS if not c.get("standalone")}
@@ -1122,6 +1156,65 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
     b.close()
     stats.update(hosts=len(hosts), clusters=sum(1 for c in CLUSTERS if not c.get("standalone")), datastores=len(datastores))
     return stats
+
+
+def tier_cols(h: dict) -> dict:
+    """vHost memory tiering columns as VEAT Collector 1.7 writes them (hardware.memoryTieringType, the NVMe tier and
+    Mem.TierNvmePct, ESX 8.0 Update 3 and later)."""
+    v = tuple(int(x) for x in h["ver"].split("."))
+    if tier_active(h):
+        return {"Memory Tiering Type": "softwareTiering", "Memory Tier NVMe MiB": h["ram_mib"] // 4, "Memory Tier NVMe %": 25,
+                "Persistent Memory MiB": 0}
+    return {"Memory Tiering Type": "noTiering" if v >= (7, 0, 3) else "", "Memory Tier NVMe MiB": 0 if v >= (7, 0, 3) else "",
+            "Memory Tier NVMe %": 100 if v >= (8, 0, 3) else "", "Persistent Memory MiB": 0}
+
+
+def host_disk_rows(b: "Book", hosts: list[dict], tail: dict, collector: bool) -> None:
+    """The NVMe adapters in vHBA (every export: one per local NVMe drive) and, for VEAT Collector 1.7, vHostDisk with
+    each host's local disks and NVMe devices, plus the local VMFS datastores some of them hold."""
+    mib = lambda gb: round(gb * 1e9 / 1048576)  # noqa: E731
+    for h in hosts:
+        plan = disk_plan(h["c"])
+        if not plan:
+            continue
+        nvmes, boot = plan
+        loc = {"Host": h["name"], "Datacenter": h["dc"], "Cluster": h["cluster"]}
+        n = int(zlib.crc32(h["name"].encode()) % 9000) + 1000
+        short = h["name"].split(".")[0]
+        bmodel, bgb, bnvme = boot
+        rows = [(bmodel, bgb, "system", "BOSS" if "BOSS" in bmodel else "AHCI", bnvme)]
+        rows += [(m, gb, use, pci, True) for m, gb, use, pci in nvmes]
+        for i, (model, gb, use, pci, nvme) in enumerate(rows):
+            if i and nvme:
+                b.add("vHBA", {**loc, "Device": f"vmhba{i + 3}", "Type": "PCIe", "Status": "online", "Bus": 0x60 + i,
+                               "Pci": f"0000:{0x60 + i:02x}:00.0", "Driver": "nvme_pcie", "Model": pci, "WWN": "", **tail})
+            if not collector:
+                continue
+            if use == "free" and tier_active(h) and i == 1:
+                use = "tier"
+            vendor = "NVMe" if nvme else "ATA"
+            dev = (f"t10.NVMe____{model.replace(' ', '_')}____{n:04d}{i:02d}" if nvme
+                   else f"t10.ATA_____{model.replace(' ', '_')}_____{n:04d}{i:02d}")
+            ds = f"{short}-nvme-{i:02d}" if use == "vmfs" else ""
+            used_by = {"free": "Free", "vmfs": "VMFS", "vsan": "vSAN", "tier": "Memory tier", "system": "ESX system"}[use]
+            parts = {"free": 0, "vmfs": 1, "vsan": 1, "tier": 1, "system": 7}[use]
+            b.add("vHostDisk", {**loc, "Device": dev, "Display name": f"Local {vendor} Disk ({dev})", "NVMe": nvme, "Local": True,
+                                "SSD": True, "Transport": "PCIe" if nvme else "Block",
+                                "Adapter": f"vmhba{i + 3}" if (i and nvme) else "vmhba0",
+                                "Adapter model": pci if (i and nvme) else "Lewisburg SATA AHCI Controller",
+                                "Driver": "nvme_pcie" if nvme else "vmw_ahci", "Vendor": vendor, "Model": model,
+                                "Revision": "2.1.0", "Serial #": f"S{n:05d}{i:02d}", "Capacity MiB": mib(gb), "Block size": 512,
+                                "Oper. State": "ok", "Partitions": parts, "Used by": used_by, "Datastores": ds,
+                                "vSAN": "ESA" if use == "vsan" else "", "Memory tier": use == "tier", **tail})
+            if ds:
+                cap = mib(gb)
+                b.add("vDatastore", {"Name": ds, "Config status": "green", "Address": dev, "Accessible": True, "Type": "VMFS",
+                                     "# VMs total": 0, "# VMs": 0, "Capacity MiB": cap, "Provisioned MiB": cap // 5,
+                                     "In Use MiB": cap // 5, "Free MiB": cap - cap // 5, "Free %": 80, "SIOC enabled": False,
+                                     "SIOC Threshold": 30, "# Hosts": 1, "Hosts": h["name"], "Block size": 1, "# Extents": 1,
+                                     "Major Version": 6, "Version": "6.82", "VMFS Upgradeable": False, "MHA": False,
+                                     "URL": f"ds:///vmfs/volumes/{uuid.UUID(int=zlib.crc32(ds.encode()))}/",
+                                     "Object ID": f"datastore-{n}{i}", **tail})
 
 
 def gpu_rows(b: "Book", hosts: list[dict], tail: dict, grng: random.Random) -> None:

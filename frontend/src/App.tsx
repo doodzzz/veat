@@ -30,6 +30,8 @@ const ProjectSettings = lazy(() => import("./pages/ProjectSettings"));
 const System = lazy(() => import("./pages/System"));
 const Cores = lazy(() => import("./pages/Cores"));
 const Hcl = lazy(() => import("./pages/Hcl"));
+const About = lazy(() => import("./pages/About"));
+const MemoryTiering = lazy(() => import("./pages/MemoryTiering"));
 
 export interface AuthState {
   setup_required: boolean;
@@ -64,6 +66,7 @@ export function App() {
             <Route path="/cores" element={<Cores />} />
             <Route path="/system" element={<System />} />
             <Route path="/hcl" element={<Hcl />} />
+            <Route path="/about" element={<About />} />
           </Route>
           <Route path="/p/:pid" element={<ProjectShell />}>
             <Route index element={<Navigate to="overview" replace />} />
@@ -83,6 +86,7 @@ export function App() {
             <Route path="vcd/tenant/:name" element={<VcdTenant />} />
             <Route path="supervisors" element={<Supervisors />} />
             <Route path="gpus" element={<Gpus />} />
+            <Route path="memory-tiering" element={<MemoryTiering />} />
             <Route path="roles" element={<ClusterRoles />} />
             <Route path="sizing" element={<Sizing />} />
             <Route path="report" element={<Report />} />

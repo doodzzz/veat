@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.12.2",
+  "version": "2026.12.3",
   "released": "2026-12-09",
   "notes": "Baseline reference pack shipped with VEAT. 'verified' entries were checked against the cited Broadcom source on the release date; 'indicative' entries are best-knowledge and must be confirmed in the Broadcom Compatibility Guide before being used in a design decision.",
   "versions": ["7.0", "8.0", "9.0", "9.1"],
@@ -35,7 +35,13 @@
     "kb452952": "https://knowledge.broadcom.com/external/article/452952",
     "vmsa20260009qa": "https://github.com/vmware/vcf-security-and-compliance-guidelines/blob/main/security-advisories/vmsa-2026-0009/README.md",
     "kb443649": "https://knowledge.broadcom.com/external/article/443649/supervisor-upgrade-to-vcf-91-is-stalled.html",
-    "svadvisory": "https://blogs.vmware.com/cloud-foundation/2026/10/09/critical-advisory-pre-upgrade-verification-required-for-vsphere-supervisor-and-vks-environments-upgrading-to-vcenter-9-1-0-or-9-1-1/"
+    "svadvisory": "https://blogs.vmware.com/cloud-foundation/2026/10/09/critical-advisory-pre-upgrade-verification-required-for-vsphere-supervisor-and-vks-environments-upgrading-to-vcenter-9-1-0-or-9-1-1/",
+    "mt91": "https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-resource-management/memory-tiering-over-nvme.html",
+    "mt91bp": "https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-resource-management/memory-tiering-over-nvme/memory-tiering-considerations-and-best-practices.html",
+    "mt91vm": "https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-resource-management/memory-tiering-over-nvme/capacity-planning-considerations/virtual-machine-types-and-performance-with-memory-tiering.html",
+    "mt90": "https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-0/vsphere-resource-management/memory-tiering-over-nvme.html",
+    "mt91blog": "https://blogs.vmware.com/cloud-foundation/2026/05/07/advanced-memory-tiering-enhancements-in-vmware-cloud-foundation-9-1/",
+    "bcgmemtier": "https://compatibilityguide.broadcom.com/search?program=memorytier&persona=live"
   },
   "cpu": [
     {"id": "intel-xeon6", "vendor": "Intel", "family": "Xeon 6 (6900/6700/6500/6300)", "codename": "Granite Rapids / Sierra Forest", "match": "xeon\\(r\\)\\s+6\\d{3}[a-z]*\\b", "status": {"7.0": "not_supported", "8.0": "supported", "9.0": "supported", "9.1": "supported"}, "confidence": "indicative", "source": "bcg", "note": "Requires ESXi 8.0 U3 or later."},
@@ -503,6 +509,28 @@
       "nsx_segments": "The vSphere Client in 9.1 no longer deploys a Supervisor on classic NSX segment networking (the API still does); existing ones keep running. New Supervisors use NSX VPC, or VDS networking.",
       "ipblock_warn_pct": 80,
       "ipblock_crit_pct": 95
+    },
+    "memory_tiering": {
+      "checked": "2026-12-09",
+      "confidence": "verified",
+      "note": "NVMe Memory Tiering: ESX adds a local NVMe device as a second memory tier (Tier 1) beside DRAM (Tier 0); only VM memory pages are tiered, kernel memory never is. Production-ready from VCF 9.0 (a tech preview in 8.0 Update 3). VCF 9.1 adds software mirroring of two devices, creates the partitions itself and turns tiering on without a reboot (maintenance mode only).",
+      "sources": {"requirements": "mt91", "best_practices": "mt91bp", "vm_profiles": "mt91vm", "vcf90": "mt90", "vcf91": "mt91blog", "list": "bcgmemtier"},
+      "min_esx": "9.0",
+      "default_ratio_pct": 100,
+      "min_ratio_pct": 1,
+      "max_ratio_pct": 400,
+      "max_tier_gib": 4096,
+      "active_dram_max_pct": 50,
+      "tiering_starts_pct": 80,
+      "large_vm": {"memory_gib": 512, "vcpus": 64},
+      "device": "A local NVMe device (not over fabric or Ethernet), dedicated to memory tiering: an already configured vSAN cache or data disk cannot be used, and every existing partition must be deleted first. Class: like a vSAN cache device, Mixed Use with 3 DWPD (Endurance Class D, Performance Class F or G); the Compatibility Guide's Memory Tiering list names the certified devices. At least as large as the host's DRAM; the tier is DRAM x ratio, capped at 4 TB and at the device's size.",
+      "unsupported": ["Intel Optane Persistent Memory or NVDIMM-N installed in the host", "Suspending VMs to memory (to disk and snapshots are supported)", "Quick Boot", "NVMe hot-plug and prepare-to-remove"],
+      "dram_only": "Supported on a host with Memory Tiering but kept in DRAM: 1 GB page, confidential, Fault Tolerance, large (more than 512 GB of memory and 64 vCPUs: disable tiering for them and reserve all their memory), low latency, nested virtualization, PCI passthrough, preallocated and vQAT VMs.",
+      "workload": "Best when active memory is at most 50% of DRAM before tiering (most workloads keep 10-30% active); tiering starts when memory use nears 80% of DRAM. Do not use memory overcommit with Memory Tiering. vMotion of a tiered VM takes 1.5 to 2 times longer.",
+      "releases": {
+        "9.0": {"mirroring": "hardware", "reboot": true, "note": "VCF 9.0: one tier device per host (partitions on two devices are neither added up nor mirrored); redundancy needs a RAID controller (tri-mode or Intel VROC). Turning tiering on needs a reboot."},
+        "9.1": {"mirroring": "software", "reboot": false, "note": "VCF 9.1: two devices per host can be mirrored by ESX itself (no RAID controller); partitions are created automatically and tiering is turned on in maintenance mode without a reboot."}
+      }
     },
     "checklist": [
       {"id": "vlcm-images", "area": "Lifecycle", "title": "All clusters are managed with vSphere Lifecycle Manager images", "why": "vLCM baselines and baseline groups are removed in 9.x. Any cluster still on baselines must transition to a single image before the upgrade.", "verify": "vCenter > cluster > Updates. Clusters showing 'Baselines' must be converted with 'Manage with a single image'.", "impact": "blocker"},

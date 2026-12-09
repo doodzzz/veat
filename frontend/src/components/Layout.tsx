@@ -42,7 +42,7 @@ function useTheme(): { theme: Theme; dark: boolean; set: (t: Theme) => void } {
   return { theme, dark: theme === "dark" || (theme === "auto" && systemDark), set: setTheme };
 }
 
-function useVersion(): string {
+export function useVersion(): string {
   const { data } = useQuery({ queryKey: ["health"], queryFn: () => api.get<{ version: string }>("/health"), staleTime: Infinity });
   return data?.version ?? "";
 }
@@ -91,6 +91,7 @@ function UserMenu({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => v
             </button>
           ))}
           <div className="mi-sep" />
+          <Link className="mi" role="menuitem" to="/about" onClick={() => setOpen(false)}><Icon name="about" />About</Link>
           <a className="mi" role="menuitem" href="/LICENSES.txt" target="_blank" rel="noopener"><Icon name="file" />Third-party licences</a>
           <button className="mi" role="menuitem" type="button" onClick={() => void logout()}><Icon name="logout" />Sign out</button>
         </div>
@@ -141,6 +142,7 @@ export function AppShell() {
         <div className="nav-section">Administration</div>
         <Item to="/system" icon="gear">System</Item>
         <Item to="/hcl" icon="certificate">Update HCL</Item>
+        <Item to="/about" icon="about">About</Item>
       </nav>
       <main className="main"><Suspense fallback={<Loading />}><Outlet /></Suspense></main>
     </div>
@@ -175,6 +177,7 @@ export function ProjectShell() {
                 {Boolean(project.stats.gpus || project.stats.vm_gpus) && (
                   <Item to={`${base}/gpus`} icon="gpu">GPUs</Item>
                 )}
+                <Item to={`${base}/memory-tiering`} icon="memory">Memory tiering</Item>
                 <div className="nav-section">Analyse</div>
                 <Item to={`${base}/capacity`} icon="gauge">Capacity</Item>
                 <Item to={`${base}/compatibility`} icon="chip">Compatibility</Item>

@@ -202,3 +202,8 @@ def version_num(version: str) -> int:
     parts = [int(p) for p in re.findall(r"\d+", version)][:3]
     parts += [0] * (3 - len(parts))
     return parts[0] * 10000 + parts[1] * 100 + parts[2]
+
+
+def memory_tiering() -> dict[str, Any]:
+    """NVMe memory tiering rules (packs before 2026.12.3 lack them)."""
+    return load()["vcf"].get("memory_tiering") or bundled()["vcf"]["memory_tiering"]

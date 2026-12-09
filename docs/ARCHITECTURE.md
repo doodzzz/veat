@@ -160,7 +160,13 @@ half-analysed project. A failed import rolls back completely.
   ("GA100 [A100 PCIe 80GB]" → A100); VM GPUs by device ID or vGPU profile (grid_a100d-20c → A100).
 - **Statuses.** `listed`, `confirm` (listed with the confirm-with-vendor note for that release), `not_listed` (in the
   list, not for that release) and `no_match`, for the compatibility target and for the VCF 9.1 ESXi release.
-- **Freshness.** `hcl.stamp()` (sha256 prefixes of the four files) is stored in the project stats; `reader()`
+- **Host disks.** The vSAN SSD and Memory Tiering lists are matched against `host_disk_x` by model: a near-exact key
+  (lower-case alphanumerics without brand words, SED/FIPS/ISE variants, form factors and bus names: "Dell Ent NVMe SED
+  P5600 MU U.2 3.2TB" = vSphere's "Dell Ent NVMe P5600 MU U.2 3.2TB"), else product codes with the same capacity (from
+  the name or the device's size) and duty (MU/RI/WI). NVMe adapters from RVTools vHBA carry the controller's PCI name, not
+  the drive's model, so they need the capacity too (`strict`). A drive matched on the vSAN SSD list but not on the Memory
+  Tiering list is `not_listed` for tiering (`mt_match` says so).
+- **Freshness.** `hcl.stamp()` (sha256 prefixes of the six files) is stored in the project stats; `reader()`
   re-analyses a project whose stamp differs.
 
 ### GPU and physical NIC details (VEAT Collector 1.6+)
@@ -179,6 +185,26 @@ half-analysed project. A failed import rolls back completely.
 - **Views.** Explore › GPUs (`/gpus`: summary, models, host GPUs, VM GPUs, types, vGPU profiles), Inventory › GPUs
   (`host_gpus`, `vm_gpus`), the cluster page's *Physical adapters* and *GPUs* cards, the topology host drawer, and
   Compatibility › Compatibility Guide › GPUs.
+
+### Host disks and Memory Tiering (VEAT Collector 1.7+)
+
+- **Sheets.** `vHostDisk` → `host_disk` (collector-only, `DISK_TABLES`): every local disk and NVMe device of a host
+  with size, transport, adapter, partitions and what uses them; vHost gains `Memory Tier NVMe MiB`, `Memory Tier NVMe %`
+  and `Persistent Memory MiB`. `host_disk_x` adds `use` (free, tier, other, unknown, vsan, vmfs, system, fabric,
+  not_nvme), `capacity_gib`, the vSAN SSD (`ssd_*`) and Memory Tiering (`mt_*`) list columns, and for exports without
+  vHostDisk one row per NVMe adapter in vHBA (`data_source = 'vHBA'`, use unknown).
+- **Assessment.** `analysis/memtier.py`, query time (`/memory-tiering?ratio=`), rules in `vcf.memory_tiering`. Per host:
+  the best NVMe device (free, already a tier, partitions to delete or unknown; on the list; largest), fails for no NVMe
+  device, every device in use, persistent memory or a device not on the Memory Tiering list for the VCF release; warnings
+  for partitions to delete, unknown use or size, no list match, a device smaller than DRAM x ratio and active memory
+  above 50% of DRAM; notes for one device only (no mirroring), ESX below 9.0 and tiering already active. Tier =
+  min(DRAM x ratio, device size, 4 TB). Per cluster: ready / review / partial / not ready from the hosts; DRAM, tier,
+  memory with the project's HA failures down; vRAM it can run = that memory, capped where active memory would pass 50%
+  of DRAM at today's active/vRAM ratio; gain against the same limits without tiering; the running VMs kept in DRAM (FT,
+  latency sensitivity high, DirectPath I/O, vGPU, more than 512 GB and 64 vCPUs).
+- **Views.** Explore › Memory tiering (clusters with a drawer, hosts, NVMe devices, VMs kept in DRAM, method and
+  sources), Inventory › Storage › Host disks & NVMe, workbook sheets *Memory tiering* and *Host disks*, bundle CSVs
+  `memory-tiering-*`.
 
 ### Import and convergence details
 

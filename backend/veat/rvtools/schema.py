@@ -324,6 +324,9 @@ num_cores; i; # Cores
 cpu_usage_pct; f; CPU usage %
 memory_mib; f; # Memory
 memory_tiering; s; Memory Tiering Type
+tier_nvme_mib; f; Memory Tier NVMe MiB
+tier_nvme_pct; f; Memory Tier NVMe %
+pmem_mib; f; Persistent Memory MiB
 memory_usage_pct; f; Memory usage %
 num_nics; i; # NICs
 num_hbas; i; # HBAs
@@ -588,6 +591,33 @@ graphics_memory_mib; f; Graphics memory MiB
 os_config; s; OS according to the configuration file
 os_tools; s; OS according to the VMware Tools
 """ + _VM_LOC + _SDK, collector_only=True),
+    # ---- VEAT Collector 1.7+: every local disk and NVMe device of the hosts, with what already uses it.
+    _tab("vHostDisk", "host_disk", """
+host; s; Host
+datacenter; s; Datacenter
+cluster; s; Cluster
+device; s; Device
+display_name; s; Display name
+nvme; b; NVMe
+local; b; Local
+ssd; b; SSD
+transport; s; Transport
+adapter; s; Adapter
+adapter_model; s; Adapter model
+driver; s; Driver
+vendor; s; Vendor
+model; s; Model
+revision; s; Revision
+serial; s; Serial #
+capacity_mib; f; Capacity MiB
+block_size; i; Block size
+oper_state; s; Oper. State
+partitions; i; Partitions
+used_by; s; Used by
+datastores; s; Datastores
+vsan; s; vSAN
+memory_tier; b; Memory tier
+""" + _SDK, collector_only=True),
     # ---- VEAT Collector 1.3+: vSphere Supervisors and the NSX VPCs vCenter shows. Lists are ", "-separated.
     _wcp("vSupervisor", "sv", """
 supervisor; s; Supervisor
@@ -788,6 +818,8 @@ vpc_profiles; s; VPC connectivity profiles
 WCP_TABLES = tuple(t.table for t in TABS if t.collector_only and t.table.startswith(("sv", "nsx_")))
 # The GPU tables (VEAT Collector 1.6+).
 GPU_TABLES = ("host_gpu", "vm_gpu")
+# The host storage devices (VEAT Collector 1.7+).
+DISK_TABLES = ("host_disk",)
 
 BY_TABLE: dict[str, Tab] = {t.table: t for t in TABS}
 

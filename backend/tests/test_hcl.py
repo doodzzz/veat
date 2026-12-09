@@ -15,7 +15,8 @@ from veat.rvtools import importer
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "hcl"
 FILES = {"server": "bcg-systems-servers-esxi-9.1-9.0.csv", "cpu": "bcg-cpu-series-esxi-9.1-9.0.csv",
-         "io": "bcg-io-devices-esxi-9.1-9.0.csv", "gpu": "bcg-gpus-esxi-9.1-9.0.csv"}
+         "io": "bcg-io-devices-esxi-9.1-9.0.csv", "gpu": "bcg-gpus-esxi-9.1-9.0.csv",
+         "ssd": "bcg-vsan-ssd-esxi-9.1-9.0.csv", "memtier": "bcg-memory-tiering-esxi-9.1-9.0.csv"}
 
 
 def raw(cat: str) -> bytes:
@@ -53,6 +54,7 @@ def collector_file(tmp_path_factory) -> Path:
 def test_the_four_exports_parse():
     counts = {c: len(hcl.parse(raw(c), c)) for c in hcl.ORDER}
     assert counts["server"] > 3000 and counts["cpu"] == 39 and counts["io"] > 5000 and counts["gpu"] == 51
+    assert counts["ssd"] > 5000 and 700 < counts["memtier"] < 828
     srv = hcl.parse(raw("server"), "server")
     # the site writes every comma as a line break: single values are re-joined
     assert "Intel Xeon Gold 6100/5100, Silver 4100, Bronze 3100 (Skylake-SP) Series" in {r["cpu_series"] for r in srv}
@@ -222,7 +224,7 @@ def test_api(client, collector_file):
         book = next(n for n in z.namelist() if n.endswith(".xlsx"))
         assert b"HCL servers" in zipfile.ZipFile(io.BytesIO(z.read(book))).read("xl/workbook.xml")
         assert client.delete("/api/hcl/gpu").json()["deleted"] is True
-        assert client.get("/api/hcl").json()["stamp"].endswith("gpu:-")
+        assert "gpu:-," in client.get("/api/hcl").json()["stamp"]
     finally:
         for c in hcl.ORDER:
             client.delete(f"/api/hcl/{c}")

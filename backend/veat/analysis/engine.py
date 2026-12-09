@@ -15,7 +15,7 @@ from . import settings as settings_mod
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 6
+ENGINE_VERSION = 7
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (
@@ -90,10 +90,11 @@ def project_stats(cur: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                (SELECT count(*) FROM finding_v WHERE list_contains(tracks, 'health') AND severity IN ('critical', 'high')),
                (SELECT count(*) FROM finding_v WHERE readiness = 'blocker'),
                (SELECT count(*) FROM sv), (SELECT count(*) FROM nsx_vpc),
-               (SELECT count(*) FROM host_gpu), (SELECT count(*) FROM vm_gpu)
+               (SELECT count(*) FROM host_gpu), (SELECT count(*) FROM vm_gpu),
+               (SELECT count(*) FROM host_disk_x WHERE nvme)
     """).fetchone()
     keys = ("sources", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers", "supervisors", "vpcs",
-            "gpus", "vm_gpus")
+            "gpus", "vm_gpus", "nvme_devices")
     return dict(zip(keys, row))
 
 

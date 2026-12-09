@@ -1,7 +1,8 @@
 """Broadcom Compatibility Guide (HCL) data: parse the site's CSV exports and keep them for every project.
 
 Administration › Update HCL takes one CSV per category, exactly as the Broadcom Compatibility Guide's
-"Export to CSV" writes it (compatibilityguide.broadcom.com, Systems / Servers, CPU Series, IO Devices, GPUs).
+"Export to CSV" writes it (compatibilityguide.broadcom.com, Systems / Servers, CPU Series, IO Devices, GPUs,
+vSAN SSD and Memory Tiering).
 That export has quirks the parser must undo:
 
 * the header line is not quoted, every value is;
@@ -69,8 +70,23 @@ CATEGORIES: dict[str, dict[str, Any]] = {
                    "supported releases": ("releases", "list")},
         "key": ("partner", "model", "device_id"),
     },
+    # The vSAN SSD program (flash devices certified for vSAN, by tier).
+    "ssd": {
+        "title": "vSAN SSD", "program": "ssd",
+        "required": ("partner name", "model", "tier", "supported releases"),
+        "fields": {"partner name": ("partner", "one"), "model": ("model", "one"), "tier": ("tiers", "list"),
+                   "supported releases": ("releases", "list")},
+        "key": ("partner", "model"),
+    },
+    # The Memory Tiering program: NVMe devices certified as the NVMe tier of ESX memory tiering.
+    "memtier": {
+        "title": "Memory Tiering", "program": "memorytier",
+        "required": ("partner name", "model", "supported releases"),
+        "fields": {"partner name": ("partner", "one"), "model": ("model", "one"), "supported releases": ("releases", "list")},
+        "key": ("partner", "model"),
+    },
 }
-ORDER = ("server", "cpu", "io", "gpu")
+ORDER = ("server", "cpu", "io", "gpu", "ssd", "memtier")
 BCG_URL = "https://compatibilityguide.broadcom.com/search?program={program}&persona=live"
 _BLANK = {"", "-", "–", "n/a", "na", "none"}
 _RELEASE = re.compile(r"(?:esxi?\s*)?(\d+)\.(\d+)(?:\.\d+)?(?:\s*(u\d+[a-z]?|update\s*\d+))?", re.I)
@@ -160,9 +176,15 @@ def release_key(label: str) -> str | None:
 
 def detect(headers: list[str]) -> str | None:
     h = {x.strip().lower() for x in headers}
-    for cat in ("io", "gpu", "server", "cpu"):
-        if all(r in h for r in CATEGORIES[cat]["required"]) and not (cat == "cpu" and "partner name" in h):
-            return cat
+    for cat in ("io", "gpu", "server", "ssd", "memtier", "cpu"):
+        if not all(r in h for r in CATEGORIES[cat]["required"]):
+            continue
+        if cat == "cpu" and "partner name" in h:
+            continue
+        # Memory Tiering has only Partner Name, Model and Supported Releases: anything more is another program.
+        if cat == "memtier" and h & {"cpu series", "tier", "brand name", "device type", "gpu model"}:
+            continue
+        return cat
     return None
 
 

@@ -12,11 +12,19 @@ const ALIAS: Record<string, { shape: string; rotate?: number }> = {
   external: { shape: "pop-out" }, refresh: { shape: "refresh" }, filter: { shape: "filter" }, database: { shape: "storage" },
   network: { shape: "network-switch" }, print: { shape: "printer" }, cloud: { shape: "cloud" }, tag: { shape: "tag" }, key: { shape: "key" },
   merge: { shape: "forking", rotate: 90 }, user: { shape: "user" }, help: { shape: "help-info" }, home: { shape: "home" }, monitor: { shape: "display" },
-  gpu: { shape: "veat-gpu" },
+  gpu: { shape: "veat-gpu" }, memory: { shape: "veat-memory" }, about: { shape: "info-circle" },
 };
 
 // Shapes Clarity does not have, drawn on the same 36 x 36 grid with its 2-unit outline weight.
+const DIMM_PINS = [5, 9, 13, 21, 25, 29].map((x) => `M${x} 25h2v4h-2z`).join("");
 const LOCAL: Record<string, { o: string; s: string }> = {
+  // a memory module: board with four chips and its contacts (the gap is the key notch)
+  "veat-memory": {
+    o: '<path fill-rule="evenodd" d="M3 9h30a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1Zm1 2v12h28V11Z"/>'
+      + '<path d="M7 14h4v6H7zM13 14h4v6h-4zM19 14h4v6h-4zM25 14h4v6h-4z"/>' + `<path d="${DIMM_PINS}"/>`,
+    s: '<path fill-rule="evenodd" d="M3 9h30a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1Zm4 5v6h4v-6Zm6 0v6h4v-6Zm6 0v6h4v-6Zm6 0v6h4v-6Z"/>'
+      + `<path d="${DIMM_PINS}"/>`,
+  },
   // a graphics card: bracket, board with a fan and fins, edge connector
   "veat-gpu": {
     o: '<path d="M2 7h4v2H4v21H2z"/><path fill-rule="evenodd" d="M7 10h26a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1Zm1 2v13h24V12Z"/>'

@@ -10,7 +10,7 @@ from typing import Any
 import duckdb
 import xlsxwriter
 
-from . import mgmt, network, queries, refdata, roles, supervisor, vcd
+from . import memtier, mgmt, network, queries, refdata, roles, supervisor, vcd
 
 _SEV_COLORS = {"critical": "#D03B3B", "high": "#EC835A", "medium": "#FAB219", "low": "#86B6EF", "info": "#C3C2B7",
                "blocker": "#D03B3B", "blocked": "#D03B3B", "remediate": "#EC835A", "review": "#FAB219", "ready": "#0CA30C",
@@ -290,6 +290,21 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                    stream("""SELECT vm, powerstate, cluster, host, device, gpu_type, vgpu_profile, model, vid, did, vmotion_supported,
                                     renderer_3d, graphics_memory_mib FROM vm_gpu_x ORDER BY vm, device"""),
                    [36, 11, 20, 34, 16, 20, 20, 30, 7, 7, 9, 12, 12])
+    mt = memtier.analysis(cur, settings)
+    vlab = {"ready": "Ready", "active": "Active", "review": "Review", "partial": "Partly ready", "not_ready": "Not ready"}
+    book.table("Memory tiering", ["Cluster", "Datacenter", "Verdict", "Hosts", "Ready", "Review", "Not ready", "DRAM GiB", "NVMe tier GiB",
+                                   "Active % of DRAM", "vRAM running GiB", "vRAM it can run GiB", "Gain GiB", "VMs kept in DRAM",
+                                   "What to address"],
+               ([c["cluster"], c["datacenter"], vlab.get(c["verdict"], c["verdict"]), c["hosts"], c["ready"] + c["active"], c["review"],
+                 c["not_ready"], c["dram_gib"], c["tier_gib"], c["active_pct"], c["vram_gib"], c["supported_vram_gib"], c["gain_gib"],
+                 c["dram_only_vms"], "; ".join(i["text"] for i in c["issues"] + c["notes"])] for c in mt["clusters"]),
+               [20, 14, 12, 7, 7, 7, 9, 10, 12, 10, 12, 14, 10, 10, 70])
+    if cur.execute("SELECT count(*) FROM host_disk_x").fetchone()[0]:
+        book.table("Host disks", ["Host", "Cluster", "Device", "Model", "NVMe", "Size MiB", "Used by", "Datastores", "vSAN", "Transport",
+                                  "Memory Tiering list", "vSAN SSD list", "From"],
+                   stream("""SELECT host, cluster, device, model, nvme, capacity_mib, used_by, datastores, vsan, transport, mt_status,
+                                    ssd_status, data_source FROM host_disk_x ORDER BY datacenter, cluster, host, device"""),
+                   [36, 20, 44, 40, 7, 11, 16, 24, 8, 10, 14, 14, 10])
     book.table("Physical NICs", ["Host", "Cluster", "Device", "Model", "Vendor", "PCI IDs", "Driver", "Speed Mb/s", "Switch", "MAC",
                                  "HCL (target)", "HCL (VCF 9.1)", "HCL entry"],
                stream("""SELECT host, cluster, device, model, vendor, pci_ids, driver, speed_mbps, switch, mac, hcl_status, hcl_status_vcf,

@@ -16,6 +16,9 @@ The physical GPUs (``host_gpu_x``, VEAT Collector 1.6+) are matched by PCI devic
 "Device ID" column, else by model name; the VM GPU devices (``vm_gpu_x``) by device ID or vGPU profile. Their
 verdict goes into their own hcl_* columns.
 
+The host disks (``host_disk_x``: local disks and NVMe devices) are matched by model against the vSAN SSD list
+(``ssd_*`` columns) and the Memory Tiering list (``mt_*`` columns, NVMe devices only), for the VCF ESXi release.
+
 Statuses: ``listed``, ``confirm`` (listed, "confirm with vendor": KB 428874), ``not_listed`` (in the list but not
 for that release), ``no_match`` (not in the uploaded list) and NULL (that category is not uploaded).
 """
@@ -354,6 +357,177 @@ def match_host_gpu(model: str | None, vid: str | None, did: str | None,
     return None
 
 
+# ---- host disks (vSAN SSD and Memory Tiering lists) ----------------------------------------------------------------
+
+# Words that differ between vSphere's device model and the guide's entry for the same drive: brand words, the
+# self-encrypting / FIPS variants (same drive, same class), form factors and bus names.
+_DISK_NOISE = {
+    "sed", "fips", "ise", "sie", "tcg", "opal", "nvme", "ssd", "ent", "enterprise", "dc", "ec", "dn", "express", "flash",
+    "drive", "solid", "state", "pcie", "pci", "hot", "swap", "plug", "sff", "lff", "u2", "u3", "e3s", "e1s", "e3l", "m2",
+    "aic", "hhhl", "fhhl", "lp", "x4", "x8", "gen3", "gen4", "gen5", "nand", "tlc", "qlc", "mainstream", "perf", "main",
+    "dell", "hpe", "hp", "lenovo", "thinksystem", "cisco", "intel", "samsung", "kioxia", "micron", "solidigm", "fujitsu",
+    "huawei", "xfusion", "supermicro", "inspur", "the", "and", "with", "adapter",
+}
+_DUTY = {"mu": "mu", "ri": "ri", "wi": "wi", "vi": "wi", "mi": "mu"}
+_CAP = re.compile(r"(\d+(?:\.\d+)?)\s*(tb|gb)\b")
+
+
+def _disk_words(model: str | None) -> list[str]:
+    t = re.sub(r"\(r\)|\(tm\)|®|™", " ", (model or "").lower())
+    t = re.sub(r"(?<=[a-z0-9])\.(?=[a-z0-9])", "", t)          # U.2 -> u2, 3.2TB -> 32tb, E3.S -> e3s
+    t = re.sub(r"([a-z])-(\d)", r"\1\2", t)                   # CM6-V -> cm6v
+    return re.findall(r"[a-z0-9]+", t)
+
+
+def disk_key(model: str | None) -> str:
+    """Model for near-exact matching: "Dell Ent NVMe SED P5600 MU U.2 3.2TB" and vSphere's "Dell Ent NVMe P5600 MU U.2
+    3.2TB" -> "p5600mu32tb"."""
+    return "".join(w for w in _disk_words(model) if w not in _DISK_NOISE)
+
+
+def disk_capacity_gb(model: str | None) -> int | None:
+    """Capacity written in a model name ("3.2TB" -> 3200, "960GB" -> 960, "1.92 TB" -> 1920)."""
+    m = _CAP.findall((model or "").lower())
+    if not m:
+        return None
+    v, unit = m[-1]
+    return round(float(v) * (1000 if unit == "tb" else 1))
+
+
+def disk_codes(model: str | None) -> frozenset[str]:
+    """Distinctive product codes ("p5600", "cm6", "pm1735a", "7450", "mtfdkcc3t2tfs"): no capacities or form factors."""
+    out = set()
+    for w in _disk_words(model):
+        if w in _DISK_NOISE or w in _DUTY or re.fullmatch(r"\d+(tb|gb)|\d{1,3}|x\d+|gen\d", w):
+            continue
+        if re.search(r"\d", w) and (re.search(r"[a-z]", w) or len(w) >= 4):
+            out.add(w)
+    return frozenset(out)
+
+
+def _duty(model: str | None) -> str | None:
+    ws = set(_disk_words(model))
+    hit = {_DUTY[w] for w in ws if w in _DUTY}
+    if "mixed" in ws:
+        hit.add("mu")
+    if "read" in ws and "intensive" in ws:
+        hit.add("ri")
+    return next(iter(hit)) if len(hit) == 1 else None
+
+
+class DiskIndex:
+    """Guide entries of the vSAN SSD or Memory Tiering list, by model key and by product code."""
+
+    def __init__(self, rows: list[dict[str, Any]]):
+        self.rows = rows
+        self.exact: dict[str, list[int]] = {}
+        self.by_code: dict[str, list[int]] = {}
+        self.cap = [disk_capacity_gb(r["model"]) for r in rows]
+        self.duty = [_duty(r["model"]) for r in rows]
+        for i, r in enumerate(rows):
+            self.exact.setdefault(disk_key(r["model"]), []).append(i)
+            for c in disk_codes(r["model"]):
+                self.by_code.setdefault(c, []).append(i)
+
+    def match(self, model: str | None, vendor: str | None = None, capacity_gb: float | None = None,
+              strict: bool = False) -> tuple[list[dict[str, Any]], str] | None:
+        """Entries for one device: by model name, else by product code (same capacity and duty when both say).
+        ``strict``: an adapter's PCI name rather than the drive's model (RVTools vHBA): a code needs the capacity."""
+        if not model or not model.strip():
+            return None
+        vg = vendor_group(vendor)
+
+        def prefer(idx: list[int]) -> list[dict[str, Any]]:
+            hit = [self.rows[i] for i in dict.fromkeys(idx)]
+            same = [r for r in hit if vendor_group(r["partner"]) == vg] if vg else []
+            return same or hit
+
+        k = disk_key(model)
+        if k and self.exact.get(k):
+            return prefer(self.exact[k]), "model name"
+        codes = disk_codes(model)
+        cap = disk_capacity_gb(model)
+        if cap is None and capacity_gb:
+            cap = capacity_gb
+        duty = _duty(model)
+        score: dict[int, int] = {}
+        for c in codes:
+            for i in self.by_code.get(c, ()):
+                score[i] = score.get(i, 0) + 1
+        ok = []
+        for i, n in score.items():
+            rc = self.cap[i]
+            if cap and rc and abs(rc - cap) > 0.06 * max(rc, cap):     # 3.2 TB vs 3.84 TB: another drive
+                continue
+            if duty and self.duty[i] and duty != self.duty[i]:
+                continue
+            if (cap and rc) or (not strict and (len(codes) == 1 or n >= 2 or any(len(c) >= 8 for c in codes))):
+                ok.append((n, i))
+        if not ok:
+            return None
+        best = max(n for n, _ in ok)
+        idx = [i for n, i in ok if n == best]
+        hit = prefer(idx)
+        shared = sorted(codes & disk_codes(hit[0]["model"]))
+        how = "model code " + ", ".join(x.upper() for x in shared)
+        if cap and self.cap[idx[0]]:
+            how += f" + {cap / 1000:g} TB" if cap >= 1000 else f" + {cap:g} GB"
+        return hit, how
+
+
+@lru_cache(maxsize=4)
+def disk_index(category: str, sha: str) -> DiskIndex:
+    return DiskIndex(hcl.rows(category))
+
+
+def _match_disks(cur: Cur, have: set[str], vcf_target: str) -> dict[str, int]:
+    """Fill host_disk_x's ssd_* (vSAN SSD list) and mt_* (Memory Tiering list, NVMe devices) columns."""
+    if not have & {"ssd", "memtier"}:
+        return {}
+    ssd = disk_index("ssd", (hcl.load("ssd") or {}).get("sha256", "")) if "ssd" in have else None
+    mt = disk_index("memtier", (hcl.load("memtier") or {}).get("sha256", "")) if "memtier" in have else None
+    rows = cur.execute("""
+        SELECT d.source_id, d.host, d.device, d.model, d.nvme, d.capacity_mib, h.vendor, d.data_source = 'vHBA'
+        FROM host_disk_x d LEFT JOIN host_x h ON h.source_id = d.source_id AND h.host = d.host""").fetchall()
+    memo: dict[tuple[Any, ...], dict[str, Any]] = {}
+    res = []
+    for sid, host, device, model, nvme, cap_mib, vendor, strict in rows:
+        cap_gb = round(cap_mib * 1.048576) if cap_mib else None            # MiB -> GB (the guide's unit)
+        key = (model, bool(nvme), vendor, cap_gb, strict)
+        if key not in memo:
+            v: dict[str, Any] = {}
+            sm = ssd.match(model, vendor, cap_gb, strict) if ssd and model else None
+            if ssd:
+                if sm:
+                    hit, how = sm
+                    rel = sorted({x for r in hit for x in r["releases"]}, key=hcl._release_sort, reverse=True)
+                    v.update(ssd_status=release_status(rel, vcf_target), ssd_model=hit[0]["model"],
+                             ssd_tiers=", ".join(dict.fromkeys(t for r in hit for t in r.get("tiers", []))), ssd_releases=_rel_text(rel))
+                else:
+                    v["ssd_status"] = "no_match"
+            if mt and nvme:
+                mm = mt.match(model, vendor, cap_gb, strict) if model else None
+                if mm:
+                    hit, how = mm
+                    rel = sorted({x for r in hit for x in r["releases"]}, key=hcl._release_sort, reverse=True)
+                    v.update(mt_status=release_status(rel, vcf_target), mt_model=hit[0]["model"], mt_releases=_rel_text(rel),
+                             mt_match=how + (f" ({len(hit)} entries)" if len(hit) > 1 else ""))
+                elif sm:
+                    v.update(mt_status="not_listed", mt_match=f"Not in the Memory Tiering list (vSAN SSD: {sm[0][0]['model']})")
+                else:
+                    v["mt_status"] = "no_match"
+            memo[key] = v
+        if memo[key]:
+            res.append({"source_id": sid, "host": host, "device": device, **memo[key]})
+    cols = ("ssd_status", "ssd_model", "ssd_tiers", "ssd_releases", "mt_status", "mt_model", "mt_releases", "mt_match")
+    cur.execute("CREATE OR REPLACE TEMP TABLE _hcl_d AS SELECT source_id, host, device, " + ", ".join(cols) + " FROM host_disk_x LIMIT 0")
+    _insert(cur, "_hcl_d", res)
+    cur.execute("UPDATE host_disk_x SET " + ", ".join(f"{c} = g.{c}" for c in cols) + """ FROM _hcl_d g
+                 WHERE g.source_id = host_disk_x.source_id AND g.host = host_disk_x.host AND g.device = host_disk_x.device""")
+    cur.execute("DROP TABLE _hcl_d")
+    return {"disks": len(res)}
+
+
 # ---- build -------------------------------------------------------------------------------------------------------
 
 _DDL = """
@@ -503,6 +677,7 @@ def build(cur: Cur, target: str, vcf_target: str) -> dict[str, Any]:
         hw = _match_gpu_devices(cur, grows, target, vcf_target)
     else:
         hw = {}
+    hw.update(_match_disks(cur, have, vcf_target))
 
     # The HCL decides the CPU status where it matched (host_x drives topology, capacity and the CPU rules).
     cur.execute("""

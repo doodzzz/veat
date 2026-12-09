@@ -18,7 +18,7 @@ import duckdb
 
 from .. import __version__
 from ..store import rows
-from . import converge, deck, grid, mgmt, network, queries, refdata, report, roles, supervisor, vcd
+from . import converge, deck, grid, memtier, mgmt, network, queries, refdata, report, roles, supervisor, vcd
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -52,6 +52,7 @@ def collect(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> dict[str, A
         "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") else None,
         "supervisors": supervisor.overview(cur, s["vcf_release"]),
         "gpus": queries.gpus(cur),
+        "memtier": memtier.analysis(cur, s),
         "sources": rows(cur, """SELECT id, filename, vcenter, vcenter_version, rvtools_version, exported_at, imported_at
                                 FROM source ORDER BY id"""),
         "hosts_by_verdict": rows(cur, """SELECT r.verdict, count(*) AS hosts FROM host_readiness r GROUP BY 1"""),
@@ -404,6 +405,37 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
                 ("vgpu_profile", "vGPU profile"), ("model", "GPU model"), ("vendor", "Vendor"), ("vid", "VID"), ("did", "DID"),
                 ("pci", "Host PCI address"), ("custom_label", "Custom label"), ("vmotion_supported", "vMotion supported"),
                 ("renderer_3d", "3D renderer"), ("graphics_memory_mib", "Graphics memory MiB"), ("os", "Guest OS")]))
+    mt = d["memtier"]
+    vlab = {"ready": "Ready", "active": "Active", "review": "Review", "partial": "Partly ready", "not_ready": "Not ready", "listed": "Listed", "not_listed": "Not listed", "no_match": "No HCL Match"}
+    add("memory-tiering-clusters", f"NVMe Memory Tiering per cluster (VCF {mt['release']}, DRAM : NVMe {mt['ratio_pct']}%): verdict, memory and gain",
+        _pick([{**c, "verdict_label": vlab.get(c["verdict"], c["verdict"]), "points": "; ".join(i["text"] for i in c["issues"] + c["notes"])}
+               for c in mt["clusters"]], [
+            ("vcenter", "vCenter"), ("datacenter", "Datacenter"), ("cluster", "Cluster"), ("verdict_label", "Verdict"), ("hosts", "Hosts"),
+            ("ready", "Ready"), ("active", "Already tiering"), ("review", "Review"), ("not_ready", "Not ready"), ("dram_gib", "DRAM GiB"),
+            ("tier_gib", "NVMe tier GiB"), ("logical_gib", "Memory with tiering GiB"), ("active_pct", "Active memory % of DRAM"),
+            ("vram_gib", "vRAM running GiB"), ("supported_vram_gib", "vRAM it can run GiB"), ("today_vram_gib", "vRAM without tiering GiB"),
+            ("gain_gib", "Gain GiB"), ("limited_by", "Limited by"), ("dram_only_vms", "VMs kept in DRAM"), ("dram_only_gib", "Their memory GiB"),
+            ("points", "What to address")]))
+    add("memory-tiering-hosts", "NVMe Memory Tiering per host: the device for the tier and every check",
+        _pick([{**h, "verdict_label": vlab.get(h["verdict"], h["verdict"]), "dev_model": (h["device"] or {}).get("model"),
+                 "dev_size": (h["device"] or {}).get("capacity_gib"), "dev_use": (h["device"] or {}).get("use_label"),
+                 "dev_class": vlab.get((h["device"] or {}).get("mt_status") or "", ""), "points": "; ".join(c["text"] for c in h["checks"])}
+               for h in mt["hosts"]], [
+            ("cluster", "Cluster"), ("host", "Host"), ("verdict_label", "Verdict"), ("dram_gib", "DRAM GiB"), ("dev_model", "NVMe device"),
+            ("dev_size", "Size GiB"), ("dev_use", "In use by"), ("dev_class", "Memory Tiering list"), ("tier_gib", "Tier GiB"),
+            ("active_pct", "Active memory %"), ("nvme", "NVMe devices"), ("nvme_usable", "Usable"), ("esx_label", "ESX today"),
+            ("points", "Checks")]))
+    if mt["devices"]:
+        add("memory-tiering-nvme-devices", "NVMe devices of the hosts: size, use and the Memory Tiering / vSAN SSD lists",
+            _pick([{**x, "mt": vlab.get(x["mt_status"] or "", ""), "ssd": vlab.get(x["ssd_status"] or "", "")} for x in mt["devices"]], [
+                ("cluster", "Cluster"), ("host", "Host"), ("device", "Device"), ("model", "Model"), ("capacity_gib", "Size GiB"),
+                ("use_label", "In use by"), ("used_by", "Partitions used by"), ("datastores", "Datastores"), ("vsan", "vSAN"),
+                ("transport", "Transport"), ("adapter", "Adapter"), ("driver", "Driver"), ("mt", "Memory Tiering list"),
+                ("mt_model", "Memory Tiering entry"), ("ssd", "vSAN SSD list"), ("ssd_model", "vSAN SSD entry"), ("data_source", "From")]))
+    if mt["dram_only"]:
+        add("memory-tiering-dram-vms", "Running VMs Memory Tiering keeps in DRAM, and why",
+            _pick([{**v, "why": ", ".join(v["reasons"])} for v in mt["dram_only"]], [
+                ("cluster", "Cluster"), ("host", "Host"), ("vm", "VM"), ("cpus", "vCPUs"), ("memory_gib", "Memory GiB"), ("why", "Why")]))
     nic_e = grid.ENTITIES["pnics"]
     add("inventory-physical-nics", "Physical NICs: model, vendor, PCI IDs, driver, speed and Compatibility Guide status", (
         [c.label for c in nic_e.columns],

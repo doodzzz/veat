@@ -1,7 +1,7 @@
 """Derived (enriched) tables built from the raw RVTools tables.
 
 ``vm_x``, ``host_x``, ``cluster_x`` and ``datastore_x`` (and the device tables ``host_nic_x``,
-``host_hba_x``, ``host_gpu_x``, ``vm_gpu_x``) are what the rules, the capacity views and the inventory grids read. They are rebuilt on every analysis
+``host_hba_x``, ``host_gpu_x``, ``vm_gpu_x``, ``host_disk_x``) are what the rules, the capacity views and the inventory grids read. They are rebuilt on every analysis
 run, entirely in SQL, so the cost is a handful of vectorised scans.
 """
 
@@ -277,6 +277,36 @@ SELECT g.* EXCLUDE (cluster, vid, did), coalesce(g.cluster, '{STANDALONE}') AS c
 FROM vm_gpu g;
 """
 
+# Host disks: every local disk and NVMe device from VEAT Collector 1.7+ (vHostDisk). Exports without that sheet
+# (RVTools, older collector exports) get one row per NVMe adapter from vHBA, which is one per local NVMe drive: model
+# only, no size or use. ``use`` says what holds the device today; the hcl columns are filled by hclmatch.build.
+_DISKS = f"""
+CREATE OR REPLACE TABLE host_disk_x AS
+WITH d AS (
+    SELECT d.* EXCLUDE (cluster), coalesce(d.cluster, '{STANDALONE}') AS cluster, 'vHostDisk' AS data_source FROM host_disk d),
+b AS (
+    SELECT b.source_id, b.host, b.datacenter, coalesce(b.cluster, '{STANDALONE}') AS cluster, b.device, true AS nvme,
+           'PCIe' AS transport, b.device AS adapter, b.model AS adapter_model, b.driver, b.model, 'vHBA' AS data_source
+    FROM host_hba b
+    WHERE regexp_matches(lower(coalesce(b.driver, '')), '^(nvme|nvme_pcie|nvme-pcie|vmw_nvme|intel-nvme-vmd)$')
+      AND NOT EXISTS (SELECT 1 FROM host_disk h WHERE h.source_id = b.source_id AND h.host = b.host)),
+u AS (SELECT * FROM d UNION ALL BY NAME SELECT * FROM b)
+SELECT u.*,
+       round(u.capacity_mib / 1024.0, 1) AS capacity_gib,
+       CASE WHEN NOT coalesce(u.nvme, false) THEN 'not_nvme'
+            WHEN u.transport IN ('RDMA', 'TCP', 'Fibre Channel', 'FCoE', 'Loopback') OR u.local = false THEN 'fabric'
+            WHEN coalesce(u.memory_tier, false) OR coalesce(u.used_by, '') ILIKE '%memory tier%' THEN 'tier'
+            WHEN coalesce(u.vsan, '') <> '' OR coalesce(u.used_by, '') ILIKE '%vsan%' THEN 'vsan'
+            WHEN coalesce(u.datastores, '') <> '' OR coalesce(u.used_by, '') ILIKE '%vmfs%' THEN 'vmfs'
+            WHEN coalesce(u.used_by, '') ILIKE '%esx system%' THEN 'system'
+            WHEN u.used_by = 'Free' THEN 'free'
+            WHEN coalesce(u.used_by, '') = '' THEN 'unknown'
+            ELSE 'other' END AS use,
+       NULL::VARCHAR AS ssd_status, NULL::VARCHAR AS ssd_model, NULL::VARCHAR AS ssd_tiers, NULL::VARCHAR AS ssd_releases,
+       NULL::VARCHAR AS mt_status, NULL::VARCHAR AS mt_model, NULL::VARCHAR AS mt_releases, NULL::VARCHAR AS mt_match
+FROM u;
+"""
+
 _DATASTORE = """
 CREATE OR REPLACE TABLE datastore_x AS
 WITH served AS (
@@ -344,5 +374,5 @@ LEFT JOIN gm ON gm.source_id = a.source_id AND gm.cluster = a.cluster;
 def build(cur: duckdb.DuckDBPyConnection, ha_failures: int = 1) -> None:
     cur.execute(_CLASSIFY)
     _classify_vmware(cur)
-    for sql in (_VM, _DEVICES, _HOST, _DATASTORE, _cluster_sql(int(ha_failures))):
+    for sql in (_VM, _DEVICES, _DISKS, _HOST, _DATASTORE, _cluster_sql(int(ha_failures))):
         cur.execute(sql)

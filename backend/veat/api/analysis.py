@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response, StreamingResponse
 
 from .. import auth, store
-from ..analysis import bundle, converge, grid, mgmt, network, queries, report, roles, supervisor, vcd
+from ..analysis import bundle, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd
 from ..analysis import settings as settings_mod
 from .common import Json, get_project, reader
 
@@ -161,6 +161,13 @@ def gpus(pid: str) -> Json:
     """Physical GPUs of the hosts and GPU devices of the VMs (VEAT Collector 1.6+)."""
     cur, _ = reader(pid)
     return Json(queries.gpus(cur))
+
+
+@router.get("/memory-tiering")
+def memory_tiering(pid: str, ratio: int = Query(0, ge=0, le=400)) -> Json:
+    """NVMe Memory Tiering per cluster and host: hardware, workload fit and capacity gain (0 = the default ratio)."""
+    cur, s = reader(pid)
+    return Json(memtier.analysis(cur, s, ratio or None))
 
 
 # --- VMware Cloud Director tenants ----------------------------------------------------------------
