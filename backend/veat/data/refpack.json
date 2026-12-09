@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "2026.12.1",
-  "released": "2026-12-06",
+  "version": "2026.12.2",
+  "released": "2026-12-09",
   "notes": "Baseline reference pack shipped with VEAT. 'verified' entries were checked against the cited Broadcom source on the release date; 'indicative' entries are best-knowledge and must be confirmed in the Broadcom Compatibility Guide before being used in a design decision.",
   "versions": ["7.0", "8.0", "9.0", "9.1"],
   "sources": {
@@ -25,6 +25,15 @@
     "vcfupgradeplanner": "https://vmware.github.io/vcf-upgrade-planner/index.html",
     "kb428824": "https://knowledge.broadcom.com/external/article/428824/issue-when-upgrading-vcf-from-522-to-902.html",
     "kb455737": "https://knowledge.broadcom.com/external/article/455737",
+    "vcf912rn": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-2-0-release-notes.html",
+    "vcf912bom": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-2-0-release-notes/vmware-cloud-foundation-9-1-2-0-bill-of-material.html",
+    "sddc912rn": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-2-0-release-notes/sddc-manager-9-1-2-0-release-notes.html",
+    "vc912rn": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-2-0-release-notes/vcenter-9-1-2-0-release-notes.html",
+    "kb454369": "https://knowledge.broadcom.com/external/article/454369",
+    "kb448135": "https://knowledge.broadcom.com/external/article/448135",
+    "kb444255": "https://knowledge.broadcom.com/external/article/444255/error-vsan-optimal-datastore-default-pol.html",
+    "kb452952": "https://knowledge.broadcom.com/external/article/452952",
+    "vmsa20260009qa": "https://github.com/vmware/vcf-security-and-compliance-guidelines/blob/main/security-advisories/vmsa-2026-0009/README.md",
     "kb443649": "https://knowledge.broadcom.com/external/article/443649/supervisor-upgrade-to-vcf-91-is-stalled.html",
     "svadvisory": "https://blogs.vmware.com/cloud-foundation/2026/10/09/critical-advisory-pre-upgrade-verification-required-for-vsphere-supervisor-and-vks-environments-upgrading-to-vcenter-9-1-0-or-9-1-1/"
   },
@@ -103,9 +112,9 @@
     {"product": "esxi", "major": "9.1", "ga": "2026-05-12", "eogs": null}
   ],
   "esx_builds": [
-    [25714478, "9.1.1.0", "2026-09-03"], [25557999, "9.1.0.0200", "2026-07-13"], [25433460, "9.1.0.0100", "2026-06-05"], [25370933, "9.1.0.0", "2026-05-12"],
-    [25595025, "9.0.2.0100", "2026-07-26"], [25148076, "9.0.2.0", "2026-01-20"], [24957456, "9.0.1.0", "2025-09-29"], [24813472, "9.0.0.0100", "2025-07-15"], [24755229, "9.0.0.0", "2025-06-17"],
-    [25595708, "8.0 U3k", "2026-07-29"], [25429389, "8.0 U3j", "2026-05-27"], [25205845, "8.0 U3i", "2026-02-24"], [25067014, "8.0 U3h", "2025-12-15"], [24859861, "8.0 U3g", "2025-07-29"], [24784735, "8.0 U3f", "2025-07-15"], [24674464, "8.0 U3e", "2025-04-10"], [24585383, "8.0 U3d", "2025-03-04"], [24414501, "8.0 U3c", "2024-12-12"], [24280767, "8.0 U3b", "2024-09-17"], [24022510, "8.0 U3", "2024-06-25"],
+    [25946735, "9.1.2.0", "2026-11-24"], [25782009, "9.1.1.0100", "2026-10-12"], [25714478, "9.1.1.0", "2026-09-03"], [25557999, "9.1.0.0200", "2026-07-13"], [25433460, "9.1.0.0100", "2026-06-05"], [25370933, "9.1.0.0", "2026-05-12"],
+    [25953133, "9.0.2.0200", "2026-11-24"], [25595025, "9.0.2.0100", "2026-07-26"], [25148076, "9.0.2.0", "2026-01-20"], [24957456, "9.0.1.0", "2025-09-29"], [24813472, "9.0.0.0100", "2025-07-15"], [24755229, "9.0.0.0", "2025-06-17"],
+    [25926933, "8.0 U3m", "2026-11-19"], [25926924, "8.0 U3sm", "2026-11-19"], [25595708, "8.0 U3k", "2026-07-29"], [25429389, "8.0 U3j", "2026-05-27"], [25205845, "8.0 U3i", "2026-02-24"], [25067014, "8.0 U3h", "2025-12-15"], [24859861, "8.0 U3g", "2025-07-29"], [24784735, "8.0 U3f", "2025-07-15"], [24674464, "8.0 U3e", "2025-04-10"], [24585383, "8.0 U3d", "2025-03-04"], [24414501, "8.0 U3c", "2024-12-12"], [24280767, "8.0 U3b", "2024-09-17"], [24022510, "8.0 U3", "2024-06-25"],
     [25626445, "8.0 U2f", "2026-08-03"], [24789317, "8.0 U2e", "2025-07-15"], [24585300, "8.0 U2d", "2025-03-04"], [23825572, "8.0 U2c", "2024-05-21"], [23305546, "8.0 U2b", "2024-02-29"], [22380479, "8.0 U2", "2023-09-21"],
     [23299997, "8.0 U1d", "2024-03-05"], [22088125, "8.0 U1c", "2023-07-27"], [21813344, "8.0 U1a", "2023-06-01"], [21495797, "8.0 U1", "2023-04-18"],
     [25191479, "8.0g", "2026-02-13"], [24814147, "8.0f", "2025-07-15"], [24569005, "8.0e", "2025-03-11"], [24118393, "8.0d", "2024-10-07"], [21493926, "8.0c", "2023-03-30"], [21203435, "8.0b", "2023-02-14"], [20842819, "8.0a", "2022-12-08"], [20513097, "8.0 GA", "2022-10-11"],
@@ -113,15 +122,21 @@
     [8169922, "6.7 GA", "2018-04-17"], [4564106, "6.5 GA", "2016-11-15"]
   ],
   "vcenter_builds": [
+    [25946533, "9.1.2.0", "9.1.2.0", "2026-11-24"],
+    [25901347, "9.1.1.0200", "9.1.1.0200", "2026-11-19"],
+    [25784172, "9.1.1.0100", "9.1.1.0100", "2026-10-12"],
     [25712839, "9.1.1.0", "9.1.1.0", "2026-09-03"],
     [25629530, "9.1.0.0300", "9.1.0.0300", "2026-07-29"],
     [25573614, "9.1.0.0200", "9.1.0.0200", "2026-07-13"],
     [25417926, "9.1.0.0100", "9.1.0.0100", "2026-06-05"],
     [25370922, "9.1.0.0", "9.1.0.0", "2026-05-12"],
+    [25937208, "9.0.2.0300", "9.0.2.0300", "2026-11-24"],
+    [25901331, "9.0.2.0200", "9.0.2.0200", "2026-11-19"],
     [25629525, "9.0.2.0100", "9.0.2.0100", "2026-07-29"],
     [25148086, "9.0.2.0", "9.0.2.0", "2026-01-20"],
     [24957454, "9.0.1.0", "9.0.1.0", "2025-09-29"],
     [24755230, "9.0.0.0", "9.0.0.0", "2025-06-17"],
+    [25934264, "8.0 U3m", "8.0.3.01200", "2026-11-19"],
     [25600417, "8.0 U3k", "8.0.3.01000", "2026-07-29"],
     [25413364, "8.0 U3j", "8.0.3.00900", "2026-05-27"],
     [25197330, "8.0 U3i", "8.0.3.00800", "2026-02-24"],
@@ -173,9 +188,10 @@
   "vcf": {
     "releases": [
       {"id": "9.1.0", "label": "VCF 9.1.0", "ga": "2026-05-12"},
-      {"id": "9.1.1", "label": "VCF 9.1.1", "ga": "2026-09-03"}
+      {"id": "9.1.1", "label": "VCF 9.1.1", "ga": "2026-09-03"},
+      {"id": "9.1.2", "label": "VCF 9.1.2", "ga": "2026-11-24", "source": "vcf912rn"}
     ],
-    "default_release": "9.1.1",
+    "default_release": "9.1.2",
     "min_source_esx": "8.0.3",
     "min_nsx": "4.2.1",
     "min_aria_operations": "8.18",
@@ -192,11 +208,13 @@
       "release": "9.1",
       "source": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/design/vmware-cloud-foundation-concepts/vcf-fleet-sizing-models-9-x.html",
       "confidence": "verified",
-      "checked": "2026-10-08",
+      "checked": "2026-12-09",
+      "applies_from": "9.1.1",
+      "release_note": "The fleet sizing models apply to VCF 9.1.1 and later: 9.1.2 uses the same models (Broadcom publishes one Planning and Preparation Workbook for 9.1.1 and 9.1.2). VCF 9.1.0 deployed a larger management services footprint (one more worker node in the simple model, larger worker nodes in high availability) and had no Small high-availability model (KB 452952).",
       "note": "Requirement totals are Broadcom's published figures for each fleet sizing model (VCF 9.1 design guide). Per-node sizes are indicative and do not always add up to the published totals; the 'Management Domain Sizing' tab of the VCF Planning and Preparation Workbook is authoritative for a specific design.",
       "models": [
         {"id": "simple", "label": "Simple", "ha": false, "spread": 1, "description": "One node per component. For proof of concept, test and small non-critical estates: availability relies on vSphere HA.", "largest_vm": {"name": "VCF Automation node (Small)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 76, "ram_gb": 251, "disk_gb": 7448}, "additional": {"vcpu": 34, "ram_gb": 111, "disk_gb": 4562}, "components": [
-          {"name": "VCF Management Services", "first": "1× Small: 1 control plane, 2 workers", "additional": "1 control plane, 2 workers", "vms_first": 3, "vms_additional": 3, "node": "Control plane 4 vCPU / 10 GB · worker 12 vCPU / 24 GB"},
+          {"name": "VCF Management Services", "first": "1× Small: 1 control plane, 2 workers", "additional": "1 control plane, 2 workers", "vms_first": 3, "vms_additional": 3, "node": "Control plane 4 vCPU / 10 GB · worker (Medium) 12 vCPU / 24 GB"},
           {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
           {"name": "vCenter", "first": "1× Small", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 21 GB"},
           {"name": "NSX Manager", "first": "1× Medium", "additional": "1× Medium", "vms_first": 1, "vms_additional": 1, "node": "6 vCPU / 24 GB"},
@@ -205,8 +223,8 @@
           {"name": "Cloud Proxy (collector)", "first": "1× Small", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": null},
           {"name": "VCF Automation", "first": "1× Small", "additional": null, "vms_first": 1, "vms_additional": 0, "node": "24 vCPU / 96 GB"}
         ]},
-        {"id": "ha_small", "label": "High availability · Small", "ha": true, "spread": 3, "description": "Three-node NSX Manager and management services control plane; for production estates of modest size.", "largest_vm": {"name": "VCF Automation node (Medium)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 106, "ram_gb": 335, "disk_gb": 8422}, "additional": {"vcpu": 62, "ram_gb": 187, "disk_gb": 5462}, "components": [
-          {"name": "VCF Management Services", "first": "1× Medium: 3 control plane, 3 workers", "additional": "3 control plane, 2 workers", "vms_first": 6, "vms_additional": 5, "node": "Control plane 4 vCPU / 10 GB · worker 24 vCPU / 48 GB"},
+        {"id": "ha_small", "label": "High availability · Small", "ha": true, "spread": 3, "min_release": "9.1.1", "description": "Three-node NSX Manager and management services control plane; for production estates of modest size.", "largest_vm": {"name": "VCF Automation node (Medium)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 106, "ram_gb": 335, "disk_gb": 8422}, "additional": {"vcpu": 62, "ram_gb": 187, "disk_gb": 5462}, "components": [
+          {"name": "VCF Management Services", "first": "1× Small (HA): 3 control plane, 3 workers", "additional": "3 control plane, 2 workers", "vms_first": 6, "vms_additional": 5, "node": "Control plane 4 vCPU / 10 GB · worker (Small) 10 vCPU / 16 GB"},
           {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
           {"name": "vCenter", "first": "1× Medium", "additional": "1× Small", "vms_first": 1, "vms_additional": 1, "node": "8 vCPU / 30 GB"},
           {"name": "NSX Manager", "first": "3× Medium", "additional": "3× Medium", "vms_first": 3, "vms_additional": 3, "node": "6 vCPU / 24 GB"},
@@ -216,7 +234,7 @@
           {"name": "VCF Automation", "first": "1× Medium", "additional": null, "vms_first": 1, "vms_additional": 0, "node": "24 vCPU / 96 GB"}
         ]},
         {"id": "ha_medium", "label": "High availability · Medium", "ha": true, "spread": 3, "description": "Three-node clusters for NSX Manager, VCF Operations, VCF Automation and the management services control plane.", "largest_vm": {"name": "VCF Automation node (Medium)", "vcpu": 24, "ram_gb": 96}, "first": {"vcpu": 184, "ram_gb": 656, "disk_gb": 11445}, "additional": {"vcpu": 74, "ram_gb": 244, "disk_gb": 5813}, "components": [
-          {"name": "VCF Management Services", "first": "1× Medium: 3 control plane, 3 workers", "additional": "3 control plane, 2 workers", "vms_first": 6, "vms_additional": 5, "node": "Control plane 4 vCPU / 10 GB · worker 24 vCPU / 48 GB"},
+          {"name": "VCF Management Services", "first": "1× Medium: 3 control plane, 3 workers", "additional": "3 control plane, 2 workers", "vms_first": 6, "vms_additional": 5, "node": "Control plane 4 vCPU / 10 GB · worker (Medium) 12 vCPU / 24 GB"},
           {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
           {"name": "vCenter", "first": "1× Medium", "additional": "1× Medium", "vms_first": 1, "vms_additional": 1, "node": "8 vCPU / 30 GB"},
           {"name": "NSX Manager", "first": "3× Medium", "additional": "3× Medium", "vms_first": 3, "vms_additional": 3, "node": "6 vCPU / 24 GB"},
@@ -226,7 +244,7 @@
           {"name": "VCF Automation", "first": "3× Medium", "additional": null, "vms_first": 3, "vms_additional": 0, "node": "24 vCPU / 96 GB"}
         ]},
         {"id": "ha_large", "label": "High availability · Large", "ha": true, "spread": 3, "description": "Large three-node clusters and four management services workers; for large fleets.", "largest_vm": {"name": "VCF Automation node (Large)", "vcpu": 32, "ram_gb": 128}, "first": {"vcpu": 298, "ram_gb": 949, "disk_gb": 15357}, "additional": {"vcpu": 120, "ram_gb": 353, "disk_gb": 8321}, "components": [
-          {"name": "VCF Management Services", "first": "1× Large: 3 control plane, 4 workers", "additional": "3 control plane, 2 workers", "vms_first": 7, "vms_additional": 5, "node": "Control plane 8 vCPU / 12 GB · worker 24 vCPU / 48 GB"},
+          {"name": "VCF Management Services", "first": "1× Large: 3 control plane, 4 workers", "additional": "3 control plane, 2 workers", "vms_first": 7, "vms_additional": 5, "node": "Control plane 8 vCPU / 12 GB · worker (Large) 16 vCPU / 32 GB"},
           {"name": "SDDC Manager", "first": "1× Default", "additional": "1× Default", "vms_first": 1, "vms_additional": 1, "node": "4 vCPU / 16 GB"},
           {"name": "vCenter", "first": "1× Large", "additional": "1× Large", "vms_first": 1, "vms_additional": 1, "node": "16 vCPU / 39 GB"},
           {"name": "NSX Manager", "first": "3× Large", "additional": "3× Large", "vms_first": 3, "vms_additional": 3, "node": "12 vCPU / 48 GB"},
@@ -236,6 +254,14 @@
           {"name": "VCF Automation", "first": "3× Large", "additional": null, "vms_first": 3, "vms_additional": 0, "node": "32 vCPU / 128 GB"}
         ]}
       ],
+      "vsan_policy": {
+        "source": "https://knowledge.broadcom.com/external/article/444255/error-vsan-optimal-datastore-default-pol.html",
+        "confidence": "indicative",
+        "note": "Capacity overhead of the vSAN storage policy by cluster size, as the VCF 9.1.2 Planning and Preparation Workbook applies it: vSAN ESA adaptive RAID-5 (2+1 up to five hosts, 4+1 with six) and RAID-6 from seven hosts (Broadcom KB 444255); vSAN OSA mirrors (RAID-1) up to four hosts and uses RAID-5 (3+1) from five. Choose a fixed factor when the cluster uses another policy.",
+        "default_arch": "esa",
+        "esa": [{"max_hosts": 2, "factor": 2.0, "layout": "RAID-1 (two-node mirror)"}, {"max_hosts": 5, "factor": 1.5, "layout": "RAID-5 (2+1)"}, {"max_hosts": 6, "factor": 1.25, "layout": "RAID-5 (4+1)"}, {"max_hosts": null, "factor": 1.5, "layout": "RAID-6 (4+2)"}],
+        "osa": [{"max_hosts": 4, "factor": 2.0, "layout": "RAID-1 (mirror)"}, {"max_hosts": null, "factor": 1.33, "layout": "RAID-5 (3+1)"}]
+      },
       "node_sources": {"VCF Management Services": "https://williamlam.com/2026/06/vcf-9-1-enabling-high-availability-for-a-small-vcf-management-services-vcfms-deployment.html", "VCF Automation": "https://cloudblogger.co.in/2026/04/10/vcf-automation-9-sizing-matrix/", "VCF Operations": "https://knowledge.broadcom.com/external/article/397782/vcf-operations-90-sizing-guidelines.html", "vCenter": "https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-vcenter-upgrade/GUID-752FCA83-1A9B-499E-9C65-D5625351C0B5.html", "NSX Manager": "https://docs.vmware.com/en/VMware-NSX/4.1/installation/GUID-AECA2EE0-90FC-48C4-8EDB-66517ACFE415.html", "SDDC Manager": "https://williamlam.com/2025/06/minimal-resources-for-deploying-vcf-9-0-in-a-lab.html"},
       "optional": [
         {"id": "nsx_edge", "label": "NSX Edge cluster", "spread": 2, "default_size": "large", "description": "Two edge nodes for north-south routing and services, kept on separate hosts.", "sizes": {"medium": {"vcpu": 4, "ram_gb": 8, "disk_gb": 200, "nodes": 2}, "large": {"vcpu": 8, "ram_gb": 32, "disk_gb": 200, "nodes": 2}, "xlarge": {"vcpu": 16, "ram_gb": 64, "disk_gb": 200, "nodes": 2}}, "confidence": "indicative", "source": "https://docs.vmware.com/en/VMware-NSX/4.1/installation/GUID-AECA2EE0-90FC-48C4-8EDB-66517ACFE415.html"},
@@ -289,13 +315,18 @@
       "workload_domain": {"description": "Each VI workload domain places its vCenter (and, unless shared, an NSX Manager cluster: one node in the simple model, three otherwise) in the management domain.", "vcenter_size": "medium", "nsx_size": "large"}
     },
     "converge_import": {
-      "checked": "2026-10-09",
+      "checked": "2026-12-09",
       "sources": {
         "converge": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/deployment/converging-your-existing-vsphere-infrastructure-to-a-vcf-or-vvf-platform-/supported-and-not-supported-configurations.html",
         "import": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/building-your-private-cloud-infrastructure/working-with-workload-domains/import-an-existing-vcenter-to-create-a-workload-domain.html",
         "back_in_time": "https://knowledge.broadcom.com/external/article/450972/vsphere-and-vmware-cloud-foundation-vcf.html",
-        "vcenter_builds": "https://knowledge.broadcom.com/external/article/326316/build-numbers-and-versions-of-vmware-vce.html"
+        "vcenter_builds": "https://knowledge.broadcom.com/external/article/326316/build-numbers-and-versions-of-vmware-vce.html",
+        "installer_912": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/release-notes/vmware-cloud-foundation-9-1-2-0-release-notes/sddc-manager-9-1-2-0-release-notes.html",
+        "back_in_time_911": "https://knowledge.broadcom.com/external/article/454369",
+        "back_in_time_912": "https://github.com/vmware/vcf-security-and-compliance-guidelines/blob/main/security-advisories/vmsa-2026-0009/README.md"
       },
+      "capacity_reserve_pct": 20,
+      "capacity_reserve_note": "For storage and compute, keep an additional 20% free capacity beyond the deployment requirements; the VCF Installer warns (it does not block) when a cluster does not meet this guideline.",
       "min_vcenter": {
         "converge": "8.0 U3",
         "import": "8.0 U3a"
@@ -328,10 +359,16 @@
         "9.1.1": {
           "converge_unsupported": [],
           "import_unsupported": [],
-          "converge_unconfirmed": [
-            "8.0 U3j",
-            "8.0 U3k"
-          ]
+          "converge_unconfirmed": [],
+          "note": "9.1.1 restores the upgrade and convergence path from vSphere 8.0 U3j and U3k (KB 454369, KB 448135). vCenter 8.0 U3m and 9.0.2.0200 (released after 9.1.1) are back-in-time for 9.1.1: they need 9.1.2."
+        },
+        "9.1.2": {
+          "converge_unsupported": [],
+          "import_unsupported": [],
+          "converge_unconfirmed": [],
+          "multi_vmk": true,
+          "mgmt_vlan_any": true,
+          "note": "VCF Installer 9.1.2 converges and imports hosts with several management and vMotion VMkernel adapters (IPv4 and IPv6; at least one of each per host) and vCenter instances on a management VLAN other than the VCF management VLAN (on a distributed port group). 9.1.2 also restores the path from vCenter 8.0 U3m and 9.0.2.0200 (VMSA-2026-0009 Q&A)."
         }
       },
       "manual": [
@@ -457,10 +494,10 @@
       ]
     },
     "supervisor": {
-      "checked": "2026-12-06",
+      "checked": "2026-12-09",
       "confidence": "verified",
       "note": "vSphere Supervisor (VEAT Collector 1.3+ exports). Kubernetes minor versions each target vCenter supports, from the vSphere Supervisor 9.1 release notes: a Supervisor outside the window of the target vCenter blocks the vCenter upgrade (KB 428824). Converge and import list clusters with vSphere Supervisor (and with Avi Load Balancer) as supported.",
-      "k8s_by_release": {"9.1.0": ["1.30", "1.31", "1.32"], "9.1.1": ["1.32", "1.33", "1.34"]},
+      "k8s_by_release": {"9.1.0": ["1.30", "1.31", "1.32"], "9.1.1": ["1.32", "1.33", "1.34"], "9.1.2": ["1.33", "1.34", "1.35"]},
       "sources": {"versions": "supervisor91rn", "blocked_upgrade": "kb428824", "haproxy": "kb420255", "haproxy_planner": "vcfupgradeplanner", "converge": "vcf91_converge", "import": "vcf91_import"},
       "haproxy": "vDS + HAProxy is deprecated in VCF 9.0 (KB 420255) and Broadcom's VCF Upgrade Planner asks to redeploy a Supervisor on HAProxy with a supported load balancer (Avi, NSX or the Foundation Load Balancer) before upgrading to 9.x. Converge and import list Supervisor clusters with Avi as supported.",
       "nsx_segments": "The vSphere Client in 9.1 no longer deploys a Supervisor on classic NSX segment networking (the API still does); existing ones keep running. New Supervisors use NSX VPC, or VDS networking.",
@@ -480,7 +517,8 @@
       {"id": "deprecated-features", "area": "Features", "title": "Plan for features deprecated in 9.1", "why": "Deprecated: vVols, vSAN OSA hybrid, Host Profiles, Auto Deploy stateless, Enhanced Linked Mode, ESX Agent Manager, host cache, IPFIX on VDS uplink port groups, SHA-1 algorithms.", "verify": "Confirm none are part of the target design, or record the migration plan.", "impact": "review"},
       {"id": "licensing", "area": "Commercial", "title": "VCF subscription covers the licensed core count and vSAN capacity", "why": "VCF is licensed per core with a 16-core minimum per CPU and includes 1 TiB of vSAN per licensed core.", "verify": "Compare the Licensing page in VEAT with the subscription entitlement.", "impact": "remediate"},
       {"id": "backup", "area": "Operations", "title": "File-based backups of vCenter, NSX and SDDC Manager are current and restorable", "why": "Converge and upgrade workflows are not reversible for the management domain.", "verify": "Check the most recent backup jobs and test a restore.", "impact": "remediate"},
-      {"id": "sv-vlcm-db", "requires": "supervisor", "area": "Supervisor", "title": "vLCM database checked with KB 455737 before upgrading vCenter to 9.1.0 or 9.1.1", "why": "If the vLCM (VUM) database was ever reset, upgrading vCenter to 9.1.0/9.1.1 can remove the Supervisor control plane VMs and Foundation Load Balancers. Broadcom asks to run the KB 455737 checker (and fix) before the upgrade.", "verify": "Run the KB 455737 validation script on the vCenter appliance; back up vCenter and the Supervisor first.", "impact": "blocker", "ref": "kb455737"},
+      {"id": "vc-backup-912", "releases": ["9.1.2"], "area": "Operations", "title": "Backup jobs and scripts handle the vCenter 9.1.2 file-based backup format", "why": "From vCenter 9.1.2, file-based backups are compressed with zstd (files end in .zst.bin instead of .gz) and encrypted with AES-256-GCM; new schedules verify the backup server's identity (TLS certificate or SSH host key) by default. Scripts that match backup file names, and tools that copy or check them, must follow.", "verify": "After the vCenter upgrade, run a backup, check the file names your retention scripts expect, and test a restore.", "impact": "review", "ref": "vc912rn"},
+      {"id": "sv-vlcm-db", "requires": "supervisor", "releases": ["9.1.0", "9.1.1"], "area": "Supervisor", "title": "vLCM database checked with KB 455737 before upgrading vCenter to 9.1.0 or 9.1.1", "why": "If the vLCM (VUM) database was ever reset, upgrading vCenter to 9.1.0/9.1.1 can remove the Supervisor control plane VMs and Foundation Load Balancers. Broadcom asks to run the KB 455737 checker (and fix) before the upgrade.", "verify": "Run the KB 455737 validation script on the vCenter appliance; back up vCenter and the Supervisor first.", "impact": "blocker", "ref": "kb455737"},
       {"id": "sv-clusterclass", "requires": "supervisor", "area": "Supervisor", "title": "VKS clusters use ClusterClass 3.6.0 or later before the Supervisor is upgraded to 9.1", "why": "The vSphere Supervisor 9.1 release notes require every VKS cluster to be on ClusterClass 3.6.0 or later before the upgrade; VKS itself goes to 3.6.0 or later first.", "verify": "kubectl get clusters -A (spec.topology.class) in each vSphere Namespace; VKS version under Supervisor Services.", "impact": "remediate", "ref": "supervisor91rn"},
       {"id": "sv-upgrade-order", "requires": "supervisor", "area": "Supervisor", "title": "Upgrade order: vCenter, then VKS and the Supervisor, then the ESX hosts", "why": "Upgrading the ESX hosts to 9.1 before the Supervisor upgrade completes can stall it (KB 443649). The Supervisor's Kubernetes version must also be in the window the target vCenter supports.", "verify": "Upgrade plan or VCF Operations lifecycle sequence; VEAT's Supervisor check shows the Kubernetes window.", "impact": "review", "ref": "kb443649"}
     ]

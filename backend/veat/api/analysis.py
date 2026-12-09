@@ -94,7 +94,9 @@ class SizingIn(BaseModel):
     mem_ratio: float | None = Field(default=None, **_f("mem_ratio"))
     ha_failures: int | None = Field(default=None, **_f("ha_failures"))
     ds_fill_pct: float | None = Field(default=None, **_f("ds_fill_pct"))
-    vsan_overhead: float = Field(default=1.5, **_f("vsan_overhead"))
+    # None: by cluster size and vSAN architecture (the vSAN default policy, as the 9.1.2 planning workbook sizes it)
+    vsan_overhead: float | None = Field(default=None, **_f("vsan_overhead"))
+    vsan_arch: str = Field(default="esa", pattern="^(esa|osa)$")
     supervisor_size: str = Field(default="detected", pattern="^(detected|none|tiny|small|medium|large)$")
     replace: list[str] = Field(default_factory=list, max_length=64)
     cluster: ClusterRef | None = None

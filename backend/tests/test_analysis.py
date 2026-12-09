@@ -358,12 +358,21 @@ def test_converge_release_rules():
     st = converge._path_status("8.0 U3k", date(2026, 7, 29), 80003, m, ga910, rel910)
     assert st["converge"][0] == "fail" and st["import"][0] == "pass"
     st = converge._path_status("8.0 U3k", date(2026, 7, 29), 80003, m, ga911, rel911)
-    assert st["converge"][0] == "warn" and st["import"][0] == "pass"
+    assert st["converge"][0] == "pass" and st["import"][0] == "pass"                    # 9.1.1 restored U3j/U3k (KB 454369)
     st = converge._path_status("9.0.2.0100", date(2026, 7, 29), 90002, m, ga910, rel910)
     assert st["converge"][0] == st["import"][0] == "fail"                                # back-in-time
     assert converge._path_status("9.0.2.0100", date(2026, 7, 29), 90002, m, ga911, rel911)["import"][0] == "pass"
     assert converge._path_status("7.0 U3q", date(2024, 1, 1), 70003, m, ga911, rel911)["converge"][0] == "fail"
-    builds = refdata.vcenter_builds()
+    # 8.0 U3m (19 Nov 2026) is back-in-time for 9.1.1 when converging, never for import (an 8.0 U3 source is imported as is);
+    # 9.1.2 (24 Nov 2026) restores the path
+    rel912, ga912 = refdata.converge_import()["releases"]["9.1.2"], date(2026, 11, 24)
+    st = converge._path_status("8.0 U3m", date(2026, 11, 19), 80003, m, ga911, rel911)
+    assert st["converge"][0] == "fail" and st["import"] == ("pass", "imported as is: back-in-time does not apply (KB 450972)")
+    st = converge._path_status("8.0 U3m", date(2026, 11, 19), 80003, m, ga912, rel912)
+    assert st["converge"][0] == st["import"][0] == "pass"
+    assert converge._path_status("9.0.2.0300", date(2026, 11, 24), 90002, m, ga912, rel912)["converge"][0] == "pass"
+    assert rel912["multi_vmk"] and rel912["mgmt_vlan_any"] and not rel911.get("multi_vmk")
+    assert converge._vc_release({"vc_build": "25934264"}, builds := refdata.vcenter_builds())[0] == "8.0 U3m"
     assert converge._vc_release({"vc_build": "24022515"}, builds)[0] == "8.0 U3"
     assert converge._vc_release({"vc_build": "x", "vc_version": "8.0.3", "patch_level": "00900"}, builds)[0] == "8.0 U3j"
 

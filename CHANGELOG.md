@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.9.0
+
+**VCF 9.1.2 (GA 24 November 2026) as a target, and what it changes for convergence, import and sizing**
+
+* **Reference pack 2026.12.2.** VCF 9.1.2 is added to the releases and is the default target. Projects on the previous
+  default (9.1.1) move to 9.1.2 and are re-analysed; projects set to 9.1.0 keep it. The target can be changed under
+  Settings, VCF 9.1 readiness or VCF 9.1 import & convergence.
+  New builds for the back-in-time and build checks: ESX 9.1.2.0, 9.1.1.0100, 9.0.2.0200, 8.0 U3m and U3sm; vCenter
+  9.1.2.0, 9.1.1.0100/0200, 9.0.2.0200/0300 and 8.0 U3m (KB 326316, 9.1.2 Bill of Materials).
+* **VCF 9.1 readiness.**
+  * The Supervisors on vCenter 9.1.2 support Kubernetes 1.33–1.35 (Supervisor 9.1.2 release notes): the window
+    check and the convergence check follow it.
+  * The KB 455737 vLCM database item is shown only for 9.1.0 and 9.1.1 targets.
+  * A new 9.1.2 checklist item covers the vCenter 9.1.2 file-based backup format: zstd `.zst.bin` files,
+    AES-256-GCM encryption, and server identity checked on new schedules.
+* **Import and convergence.**
+  * 9.1.2 converges and imports hosts with several management and vMotion VMkernel adapters (at least one of
+    each). For 9.1.0 and 9.1.1 several vMotion adapters still fail, and the check names 9.1.2 as the way out.
+  * New check: every host needs a management and a vMotion adapter.
+  * New *Management VLAN* check: it lists the management VMkernel VLANs, and from 9.1.2 the vCenter may stay on
+    a VLAN other than the VCF management VLAN.
+  * Back-in-time:
+    * vCenter 8.0 U3m and 9.0.2.0200 block 9.1.1 and are accepted by 9.1.2 (VMSA-2026-0009 Q&A).
+    * 9.1.1 accepts 8.0 U3j and U3k (KB 454369), which were shown as unconfirmed before.
+    * Importing an 8.0 U3 vCenter or host is not subject to back-in-time, because import does not upgrade them
+      (KB 450972).
+  * The management-domain capacity check now warns when the cluster fits the management components without
+    Broadcom's 20% free-capacity reserve; the VCF Installer warns in that case.
+  * The page shows what the target release changes, and links the VCF Installer 9.1.2 release notes.
+* **Sizing.**
+  * The fleet sizing models are Broadcom's for VCF 9.1.1 and later. VCF 9.1.2 did not change them: one Planning
+    and Preparation Workbook covers 9.1.1 and 9.1.2.
+  * The Small high-availability model is marked *VCF 9.1.1+*. It is flagged on Sizing and in convergence for a
+    9.1.0 target (KB 452952).
+  * vSAN overhead now defaults to *by cluster size*, as the 9.1.2 workbook sizes it:
+    * vSAN ESA: RAID-5 (2+1) up to five hosts (×1.5), RAID-5 (4+1) with six (×1.25), RAID-6 from seven (×1.5).
+    * vSAN OSA: RAID-1 up to four hosts (×2), RAID-5 (3+1) from five (×1.33).
+    * A fixed factor is still available. Sizing forms saved with the old fixed 1.5 default switch to the new
+      default.
+  * The VCF Management Services worker sizes in the component lists now follow the 9.1.1+ models (Small 10 vCPU /
+    16 GB, Medium 12 vCPU / 24 GB, Large 16 vCPU / 32 GB). The model totals were already Broadcom's 9.1.1 figures.
+* 226 tests (new `test_vcf912.py`).
+
 ## 1.8.0
 
 **GPUs and the physical NICs from VEAT Collector 1.6**

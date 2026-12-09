@@ -37,7 +37,9 @@ def catalog() -> dict[str, Any]:
     sup = refdata.supervisor_sizing()
     return {
         "release": m["release"], "source": m["source"], "confidence": m["confidence"], "note": m["note"],
-        "models": [{k: x[k] for k in ("id", "label", "ha", "description")} for x in m["models"]],
+        "applies_from": m.get("applies_from"), "release_note": m.get("release_note"),
+        "models": [{k: x.get(k) for k in ("id", "label", "ha", "description", "min_release")} for x in m["models"]],
+        "vsan_policy": {k: v for k, v in mgmt_vsan_policy().items() if k in ("source", "confidence", "note", "default_arch", "esa", "osa")},
         "optional": [{k: o.get(k) for k in ("id", "label", "description", "confidence", "source", "default_size")}
                      | {"sizes": sorted(o.get("sizes", {}))} for o in m["optional"]],
         "appliances": {k: {"label": v["label"], "sizes": list(v["sizes"])} for k, v in m["appliances"].items()},
@@ -128,7 +130,7 @@ def requirement(p: dict[str, Any]) -> dict[str, Any]:
     vms_base = sum(c["vms"] for c in components)
     total = {k: base[k] + sum(e[k] for e in extras) for k in ("vcpu", "ram_gb", "disk_gb")}
     return {
-        "model": {k: model[k] for k in ("id", "label", "ha", "description")}, "instance": inst,
+        "model": {k: model.get(k) for k in ("id", "label", "ha", "description", "min_release")}, "instance": inst,
         "base": {**base, "vms": vms_base}, "components": components, "extras": extras,
         "total": {**total, "vms": vms_base + sum(e["vms"] for e in extras)},
         "largest_vm": largest, "spread": spread,
@@ -202,8 +204,35 @@ def _fmt(n: float) -> str:
     return f"{round(n):,}"
 
 
-def evaluate(f: dict[str, Any], req: dict[str, Any], rules: dict[str, Any], dedicated: bool) -> dict[str, Any]:
-    """Checks for one cluster and one scenario; the worst check is the verdict."""
+def vsan_factor(rules: dict[str, Any], hosts: int) -> tuple[float, str]:
+    """vSAN storage-policy capacity overhead: the fixed factor of the rules, or by cluster size ('auto')."""
+    fixed = rules.get("vsan_overhead")
+    if fixed:
+        return float(fixed), f"× {float(fixed):g} vSAN policy overhead"
+    pol = mgmt_vsan_policy()
+    arch = rules.get("vsan_arch") or pol.get("default_arch", "esa")
+    for step in pol.get(arch, []):
+        if step.get("max_hosts") is None or hosts <= int(step["max_hosts"]):
+            return float(step["factor"]), f"× {float(step['factor']):g} vSAN {arch.upper()} {step['layout']} for {hosts} host{'s' if hosts != 1 else ''}"
+    return 1.5, "× 1.5 vSAN policy overhead"
+
+
+def mgmt_vsan_policy() -> dict[str, Any]:
+    return refdata.mgmt_sizing().get("vsan_policy") or refdata.bundled()["vcf"]["mgmt_sizing"].get("vsan_policy") or {}
+
+
+def model_unavailable(model: dict[str, Any], release_id: str | None) -> str | None:
+    """Why a sizing model cannot be deployed with the target VCF release, or None."""
+    need = model.get("min_release")
+    if need and release_id and refdata.version_num(release_id) < refdata.version_num(need):
+        return f"the {model['label']} model needs VCF {need} or later (KB 452952): choose another model for VCF {release_id}"
+    return None
+
+
+def evaluate(f: dict[str, Any], req: dict[str, Any], rules: dict[str, Any], dedicated: bool,
+             reserve_pct: float = 0.0) -> dict[str, Any]:
+    """Checks for one cluster and one scenario; the worst check is the verdict. ``reserve_pct``: free capacity to keep
+    beyond the requirement (convergence: Broadcom asks for 20%; falling short is a warning, as in the VCF Installer)."""
     vcf = refdata.load()["vcf"]
     failures = int(rules["ha_failures"])
     hosts = int(f["hosts"])
@@ -222,15 +251,19 @@ def evaluate(f: dict[str, Any], req: dict[str, Any], rules: dict[str, Any], dedi
               + (f". Broadcom recommends {rec} hosts for a management domain" if status == "warn" else ""))
     checks.append(_check("hosts", "Hosts", status, need_hosts, hosts, detail))
 
+    reserve = max(0.0, float(reserve_pct)) / 100
+
     def resource(cid: str, label: str, need: float, existing: float, cap: float, unit: str, ratio: float) -> dict[str, Any]:
         load = need + existing
-        st = "fail" if load > cap else "warn" if cap and load > 0.9 * cap else "pass"
+        short_reserve = bool(reserve) and load <= cap < load + need * reserve
+        st = "fail" if load > cap else "warn" if (cap and load > 0.9 * cap) or short_reserve else "pass"
         head = cap - load
         return {**_check(cid, label, st, round(load), round(cap), (
             f"{_fmt(need)} {unit} for management" + (f" + {_fmt(existing)} {unit} already allocated" if existing else "")
             + f" against {_fmt(cap)} {unit} ({ratio:g}:1 after losing {failures} host{'s' if failures != 1 else ''})"
-            + (f"; short by {_fmt(-head)} {unit}" if head < 0 else f"; {_fmt(head)} {unit} left"))),
-            "headroom": round(head), "pct": round(100 * load / cap, 1) if cap else None}
+            + (f"; short by {_fmt(-head)} {unit}" if head < 0 else f"; {_fmt(head)} {unit} left")
+            + (f", less than the {reserve_pct:g}% free-capacity reserve Broadcom asks for" if short_reserve else ""))),
+            "headroom": round(head), "pct": round(100 * load / cap, 1) if cap else None, "reserve_short": short_reserve}
 
     if dedicated:
         cpu_existing = mem_existing = 0.0
@@ -242,7 +275,7 @@ def evaluate(f: dict[str, Any], req: dict[str, Any], rules: dict[str, Any], dedi
     checks += [cpu, mem]
 
     # storage: datastores every host mounts, up to the fill limit
-    factor = rules["vsan_overhead"] if f["all_vsan"] else 1.0
+    factor, factor_text = vsan_factor(rules, hosts) if f["all_vsan"] else (1.0, "")
     need_disk = t["disk_gb"] * factor
     usable = f["ds_cap_gb"] * rules["ds_fill_pct"] / 100
     used = f["ds_used_gb"] - (f["vm_used_gb"] if dedicated else f["replaced_used_gb"])
@@ -251,13 +284,16 @@ def evaluate(f: dict[str, Any], req: dict[str, Any], rules: dict[str, Any], dedi
         sto = _check("storage", "Storage", "fail", round(need_disk), 0, "No datastore is mounted by every host of the cluster")
         sto.update(headroom=None, pct=None)
     else:
-        st = "fail" if need_disk > free else "warn" if need_disk > 0.9 * free else "pass"
+        short_reserve = bool(reserve) and need_disk <= free < need_disk * (1 + reserve)
+        st = "fail" if need_disk > free else "warn" if need_disk > 0.9 * free or short_reserve else "pass"
         sto = _check("storage", "Storage", st, round(need_disk), round(max(free, 0)), (
-            f"{_fmt(t['disk_gb'])} GB" + (f" × {factor:g} vSAN policy overhead" if factor != 1 else "")
+            f"{_fmt(t['disk_gb'])} GB" + (f" {factor_text}" if factor != 1 else "")
             + f" against {_fmt(max(free, 0))} GB free below the {rules['ds_fill_pct']:g}% fill limit on {f['datastores']} shared "
             + f"datastore{'s' if f['datastores'] != 1 else ''} ({f['ds_types']})"
-            + (" with this cluster's VMs moved off" if dedicated else "")))
-        sto.update(headroom=round(free - need_disk), pct=round(100 * need_disk / free, 1) if free > 0 else None)
+            + (" with this cluster's VMs moved off" if dedicated else "")
+            + (f", less than the {reserve_pct:g}% free-capacity reserve Broadcom asks for" if short_reserve else "")))
+        sto.update(headroom=round(free - need_disk), pct=round(100 * need_disk / free, 1) if free > 0 else None, reserve_short=short_reserve,
+                   vsan_factor=factor)
     checks.append(sto)
 
     lv = req["largest_vm"]
@@ -279,7 +315,7 @@ def evaluate(f: dict[str, Any], req: dict[str, Any], rules: dict[str, Any], dedi
     return {
         "verdict": VERDICT[worst], "checks": checks,
         "limits": [c["label"] for c in checks if c["status"] == "fail"],
-        "warnings": [c["label"] for c in checks if c["status"] == "warn"],
+        "warnings": [c["label"] + (" (below the free-capacity reserve)" if c.get("reserve_short") else "") for c in checks if c["status"] == "warn"],
         "cpu_headroom": cpu["headroom"], "mem_headroom_gb": mem["headroom"], "storage_headroom_gb": sto["headroom"],
     }
 
@@ -290,7 +326,8 @@ def _rules(p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         return default if v is None else v
     return {"cpu_ratio": float(pick("cpu_ratio", s["cpu_ratio_warn"])), "mem_ratio": float(pick("mem_ratio", s["mem_ratio_warn"])),
             "ha_failures": int(pick("ha_failures", s["ha_failures"])), "ds_fill_pct": float(pick("ds_fill_pct", s["ds_used_warn"])),
-            "vsan_overhead": float(pick("vsan_overhead", 1.5))}
+            "vsan_overhead": (float(p["vsan_overhead"]) if p.get("vsan_overhead") else None),
+            "vsan_arch": p.get("vsan_arch") if p.get("vsan_arch") in ("esa", "osa") else mgmt_vsan_policy().get("default_arch", "esa")}
 
 
 def sizing(cur: Cur, p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
@@ -325,6 +362,7 @@ def sizing(cur: Cur, p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         for m in refdata.mgmt_sizing()["models"]:
             r = requirement({**p, "model": m["id"]})
             models.append({"id": m["id"], "label": m["label"], "total": r["total"],
+                           "unavailable": model_unavailable(m, s.get("vcf_release")),
                            "alongside": evaluate(chosen, r, rules, False)["verdict"],
                            "dedicated": evaluate(chosen, r, rules, True)["verdict"]})
         selected = {
@@ -348,6 +386,7 @@ def sizing(cur: Cur, p: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         for r in roles.listing(cur) if "management" in r["suggested"]]
     return {"catalog": catalog(), "requirement": req, "rules": rules, "replace": replace, "clusters": summary, "selected": selected,
             "roles": roles_summary, "suggested_management": suggestions,
+            "target": {"release": s.get("vcf_release"), "unavailable": model_unavailable(req["model"], s.get("vcf_release"))},
             "supervisor": {"size": size, "detected": detected}}
 
 

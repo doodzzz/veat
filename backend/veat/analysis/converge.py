@@ -72,9 +72,11 @@ def _path_status(label: str | None, released: date | None, num: int, minimum: di
         elif label and label in rel.get(f"{path}_unsupported", []):
             out[path] = ("fail", f"{label} cannot be used with this VCF release (KB 450972)")
         elif label and label in rel.get(f"{path}_unconfirmed", []):
-            out[path] = ("warn", f"{label}: support not confirmed for this VCF release (KB 450972 covers 9.1.0)")
-        elif label and label in rel.get("converge_unsupported", []) and path == "import":
-            out[path] = ("pass", "import supported (KB 450972)")
+            out[path] = ("warn", f"{label}: support not confirmed for this VCF release (KB 450972)")
+        elif path == "import" and num and num < 90000:
+            # Import onboards vCenter and hosts on their 8.0 U3 builds without upgrading them, so the back-in-time
+            # rule does not apply: every 8.0 U3a+ build can be imported (KB 450972).
+            out[path] = ("pass", "imported as is: back-in-time does not apply (KB 450972)" if released and released > ga else "")
         elif released and released > ga:
             out[path] = ("fail", f"{label} was released after the target VCF release (back-in-time)")
         elif not label:
@@ -116,7 +118,7 @@ def _facts(cur: Cur) -> dict[str, Any]:
         GROUP BY c.source_id, c.vcenter, c.datacenter, c.cluster, c.hosts, c.drs_enabled, c.drs_behavior, c.ha_enabled
         ORDER BY c.source_id, c.datacenter, c.cluster""")
     vmks = rows(cur, """
-        SELECT source_id, host, cluster, device, port_group, traffic, switch_type, dhcp, ip FROM vmk_x
+        SELECT source_id, host, cluster, device, port_group, traffic, switch_type, dhcp, ip, vlan_id, vlan_label FROM vmk_x
         ORDER BY source_id, host, device""")
     switches = rows(cur, "SELECT source_id, switch, version, vendor, datacenter FROM dvswitch ORDER BY source_id, switch")
     dup_names = rows(cur, """
@@ -238,8 +240,8 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
             "vcenter_version", "vCenter release", "Lifecycle", st["converge"][0], st["import"][0],
             f"{vc_text}: {st['converge'][1] or 'supported'} for convergence",
             detail_import=f"{vc_text}: {st['import'][1] or 'supported'} for import",
-            remediation=f"Converge needs vCenter {ci['min_vcenter']['converge']}+, import {ci['min_vcenter']['import']}+, "
-                        f"on a build released before {release['label']} or listed as supported in KB 450972.",
+            remediation=f"Converge needs vCenter {ci['min_vcenter']['converge']}+ on a build released before {release['label']} "
+                        f"(back-in-time, KB 450972), or a later VCF 9.1.x target; import needs {ci['min_vcenter']['import']}+.",
             ref=ci["sources"]["back_in_time"]))
 
         # 2. ESX releases
@@ -271,7 +273,7 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
                           + (f"; {len(bit[p])} on a build not supported for {'convergence' if p == 'converge' else 'import'} "
                              f"with {release['label']}" if bit[p] else "")
                           + (f"; {len(warn_bit[p])} on a build whose support is not confirmed for {release['label']} "
-                             "(8.0 U3j/U3k, KB 450972)" if warn_bit[p] else "")
+                             "(KB 450972)" if warn_bit[p] else "")
                           + f". Releases: {', '.join(labels)}") for p in PATHS}
         checks.append(_check(
             "esx_version", "ESX release", "Lifecycle", esx_st["converge"], esx_st["import"], esx_detail["converge"],
@@ -326,15 +328,57 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
                 per_traffic[(k["host"], k["traffic"])].append(k["device"])
         multi_vm = [f"{h} · {t}: {', '.join(d)}" for (h, t), d in per_traffic.items() if len(d) > 1 and t == "vMotion"]
         multi_mg = [f"{h} · {t}: {', '.join(d)}" for (h, t), d in per_traffic.items() if len(d) > 1 and t == "Management"]
-        st_multi = "fail" if multi_vm else "warn" if multi_mg else "pass"
+        if rel.get("multi_vmk"):
+            st_multi = "pass"
+            multi_text = ((f"{len(multi_vm) + len(multi_mg)} host(s) with several management or vMotion VMkernel adapters: "
+                           f"supported from VCF 9.1.2 (IPv4 and IPv6)") if multi_vm or multi_mg
+                          else "One vMotion and one management VMkernel adapter per host")
+        else:
+            st_multi = "fail" if multi_vm else "warn" if multi_mg else "pass"
+            multi_text = ((f"{len(multi_vm)} host(s) with several vMotion VMkernel adapters" if multi_vm else "")
+                          + ("; " if multi_vm and multi_mg else "")
+                          + (f"{len(multi_mg)} host(s) with several management VMkernel adapters (traffic read from port group names)" if multi_mg else "")
+                          or "One vMotion and one management VMkernel adapter per host")
+            if multi_vm or multi_mg:
+                multi_text += f"; {release['label']} does not support this, VCF 9.1.2 does"
         checks.append(_check(
-            "vmk_single", "One VMkernel adapter per traffic type", "Network", st_multi, st_multi,
-            (f"{len(multi_vm)} host(s) with several vMotion VMkernel adapters" if multi_vm else "")
-            + ("; " if multi_vm and multi_mg else "")
-            + (f"{len(multi_mg)} host(s) with several management VMkernel adapters (traffic read from port group names)" if multi_mg else "")
-            or "One vMotion and one management VMkernel adapter per host",
-            objects=multi_vm + multi_mg, remediation="Keep one VMkernel adapter per traffic type; a dedicated vMotion network is supported.",
-            ref=ci["sources"]["import"]))
+            "vmk_single", "VMkernel adapters per traffic type", "Network", st_multi, st_multi, multi_text,
+            objects=multi_vm + multi_mg,
+            remediation=("Several management and vMotion adapters are supported from 9.1.2; each host still needs at least one of each."
+                         if rel.get("multi_vmk") else
+                         "Keep one VMkernel adapter per traffic type (a dedicated vMotion network is supported), or target VCF 9.1.2."),
+            ref=ci["sources"].get("installer_912") if rel.get("multi_vmk") else ci["sources"]["import"]))
+        # every host needs at least one management and one vMotion adapter (traffic inferred from port group names)
+        hosts_with = {t: {k["host"] for k in vk if k["traffic"] == t} for t in ("Management", "vMotion")}
+        no_vmo = [h["host"] for h in hs if h["host"] not in hosts_with["vMotion"]] if vk else []
+        no_mgmt = [h["host"] for h in hs if h["host"] not in hosts_with["Management"]] if vk else []
+        st_req = "warn" if no_vmo or no_mgmt else "pass"
+        checks.append(_check(
+            "vmk_required", "Management and vMotion VMkernel adapters", "Network", st_req, st_req,
+            ("; ".join(x for x in (f"{len(no_mgmt)} host(s) without a management VMkernel adapter" if no_mgmt else "",
+                                   f"{len(no_vmo)} host(s) without a vMotion VMkernel adapter" if no_vmo else "") if x)
+             + " (traffic read from port group names: check the hosts)") if no_vmo or no_mgmt
+            else "Every host has a management and a vMotion VMkernel adapter",
+            objects=[f"{h} (no management)" for h in no_mgmt] + [f"{h} (no vMotion)" for h in no_vmo],
+            remediation="Each host needs at least one management and at least one vMotion VMkernel adapter.",
+            ref=ci["sources"].get("installer_912") or ci["sources"]["converge"]))
+
+        # management VLAN: from 9.1.2 the vCenter may sit on a VLAN other than the VCF management VLAN
+        mg_vlans = sorted({str(k["vlan_label"] or k["vlan_id"] or "none") for k in vk if k["traffic"] == "Management"})
+        vlan_txt = ", ".join(mg_vlans) if mg_vlans else "not found"
+        if rel.get("mgmt_vlan_any"):
+            checks.append(_check(
+                "mgmt_vlan", "Management VLAN", "Network", "info", "info",
+                f"Management VMkernel VLAN(s): {vlan_txt}. From VCF 9.1.2 the vCenter can stay on a management VLAN other than the "
+                "VCF management VLAN, on a distributed port group for that VLAN",
+                objects=mg_vlans, ref=ci["sources"].get("installer_912")))
+        else:
+            checks.append(_check(
+                "mgmt_vlan", "Management VLAN", "Network", "info", "info",
+                f"Management VMkernel VLAN(s): {vlan_txt}. With {release['label']} the existing vCenter must be on the VLAN chosen as "
+                "the VCF management VLAN; another management VLAN is supported from VCF 9.1.2",
+                objects=mg_vlans, remediation="Use this VLAN as the VCF management VLAN, or target VCF 9.1.2.",
+                ref=ci["sources"]["converge"]))
 
         # 5. names: hosts by FQDN, vCenter FQDN in lower case
         short = [h["host"] for h in hs if "." not in (h["host"] or "") or _IP.match(h["host"] or "")]
@@ -519,8 +563,12 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
                 ref=ci["sources"]["converge"]))
             fx = facts_by_cluster.get((sid, mgmt_cl["cluster"]))
             if fx:
-                ev = mgmt.evaluate(fx, vc_req, rules, dedicated=False)
+                reserve = float(ci.get("capacity_reserve_pct") or 0)
+                ev = mgmt.evaluate(fx, vc_req, rules, dedicated=False, reserve_pct=reserve)
                 stc = {"fits": "pass", "fits_with_warnings": "warn", "does_not_fit": "fail"}[ev["verdict"]]
+                too_new = mgmt.model_unavailable(vc_req["model"], release["id"])
+                if too_new and stc == "pass":
+                    stc = "warn"
                 mgmt_eval = {"cluster": mgmt_cl["cluster"], "why": why_cl, "verdict": ev["verdict"], "limits": ev["limits"],
                              "warnings": ev["warnings"]}
                 checks.append(_check(
@@ -529,7 +577,9 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
                     f"alongside today's VMs on {mgmt_cl['cluster']}: "
                     + ({"pass": "fits", "warn": "fits with warnings", "fail": "does not fit"}[stc])
                     + (f" (limited by {', '.join(ev['limits'])})" if ev["limits"] else "")
-                    + (f" (warnings: {', '.join(ev['warnings'])})" if ev["warnings"] and not ev["limits"] else ""),
+                    + (f" (warnings: {', '.join(ev['warnings'])})" if ev["warnings"] and not ev["limits"] else "")
+                    + (f"; {ci.get('capacity_reserve_note')}" if reserve and "reserve" in " ".join(ev["warnings"]).lower() else "")
+                    + (f"; {too_new}" if too_new else ""),
                     objects=[mgmt_cl["cluster"]], remediation="See Plan › Sizing for the full checks, other models and the dedicated scenario.",
                     ref=refdata.mgmt_sizing()["source"]))
 
@@ -580,11 +630,12 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
 
     return {
         "release": release, "releases": vcf["releases"], "model": req["model"], "requirement": req["total"],
-        "models": [{"id": m["id"], "label": m["label"], "ha": m["ha"]} for m in refdata.mgmt_sizing()["models"]],
+        "models": [{"id": m["id"], "label": m["label"], "ha": m["ha"], "unavailable": mgmt.model_unavailable(m, release["id"])}
+                   for m in refdata.mgmt_sizing()["models"]],
         "supervisor_size": sv_size, "supervisor_requested": supervisor_size or "detected",
         "supervisor_detected": sv_detected or next((v["supervisor"]["detected"] for v in vcenters if v["supervisor"]["detected"]), None),
         "supervisor_sizes": ["detected", "none", *refdata.supervisor_sizing()["sizes"]],
-        "note": ci["note"], "sources": ci["sources"], "min_vcenter": ci["min_vcenter"], "min_esx": ci["min_esx"],
+        "note": ci["note"], "release_note": rel.get("note"), "sources": ci["sources"], "min_vcenter": ci["min_vcenter"], "min_esx": ci["min_esx"],
         "vcenters": vcenters, "clusters": cluster_rows, "manual": manual,
         "summary": {
             "vcenters": len(vcenters),

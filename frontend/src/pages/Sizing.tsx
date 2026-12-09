@@ -32,7 +32,9 @@ interface Form {
   mem_ratio: number | null;
   ha_failures: number | null;
   ds_fill_pct: number | null;
-  vsan_overhead: number;
+  /** null: by cluster size and vSAN architecture (the vSAN default policy); a number: a fixed factor. */
+  vsan_overhead: number | null;
+  vsan_arch: "esa" | "osa";
   replace: string[];
   cluster: ClusterRef | null;
 }
@@ -40,7 +42,7 @@ interface Form {
 const DEFAULTS: Form = {
   model: "ha_small", instance: "first", supervisor_size: "detected", optional: {}, edge_size: "large", workload_domains: 0, wld_vcenter_size: "medium",
   wld_nsx: "dedicated", wld_nsx_size: "large", cpu_ratio: null, mem_ratio: null, ha_failures: null, ds_fill_pct: null,
-  vsan_overhead: 1.5, replace: [], cluster: null,
+  vsan_overhead: null, vsan_arch: "esa", replace: [], cluster: null,
 };
 
 type LimitKey = "cpu_ratio" | "mem_ratio" | "ha_failures" | "ds_fill_pct" | "vsan_overhead" | "workload_domains";
@@ -84,7 +86,10 @@ function sanitize(raw: unknown): Form {
     mem_ratio: nullable("mem_ratio"),
     ha_failures: nullable("ha_failures"),
     ds_fill_pct: nullable("ds_fill_pct"),
-    vsan_overhead: pick("vsan_overhead", (v) => inRange(v, LIMITS.vsan_overhead)),
+    // Forms saved before 1.9.0 always carried the old fixed default (1.5): read that as "by cluster size".
+    vsan_overhead: inRange(r.vsan_overhead, LIMITS.vsan_overhead) && !(r.vsan_arch === undefined && r.vsan_overhead === 1.5)
+      ? (r.vsan_overhead as number) : null,
+    vsan_arch: pick("vsan_arch", (v) => v === "esa" || v === "osa"),
     replace: Array.isArray(r.replace) ? (r.replace as unknown[]).filter((x): x is string => typeof x === "string" && x.length <= 64).slice(0, 64) : [],
     cluster: cl && typeof cl === "object" && typeof cl.source_id === "number" && typeof cl.cluster === "string"
       ? { source_id: cl.source_id, cluster: cl.cluster } : null,
@@ -96,7 +101,10 @@ interface Scenario { verdict: string; checks: Check[]; limits: string[]; warning
 
 interface Catalog {
   release: string; source: string; confidence: string; note: string;
-  models: { id: string; label: string; ha: boolean; description: string }[];
+  applies_from?: string; release_note?: string;
+  models: { id: string; label: string; ha: boolean; description: string; min_release?: string | null }[];
+  vsan_policy?: { source: string; confidence: string; note: string; default_arch: string;
+    esa: { max_hosts: number | null; factor: number; layout: string }[]; osa: { max_hosts: number | null; factor: number; layout: string }[] };
   optional: { id: string; label: string; description: string; confidence: string; source: string | null; default_size: string | null; sizes: string[] }[];
   appliances: Record<string, { label: string; sizes: string[] }>;
   supervisor: {
@@ -112,7 +120,9 @@ interface SizingResult {
     model: { id: string; label: string; ha: boolean; description: string }; instance: string;
     base: Row; components: Row[]; extras: Row[]; total: Row; largest_vm: Row; spread: number; source: string; note: string;
   };
-  rules: { cpu_ratio: number; mem_ratio: number; ha_failures: number; ds_fill_pct: number; vsan_overhead: number };
+  rules: { cpu_ratio: number; mem_ratio: number; ha_failures: number; ds_fill_pct: number; vsan_overhead: number | null; vsan_arch: string };
+  /** The project's target VCF release, and why the chosen model cannot be deployed with it (if so). */
+  target?: { release: string; unavailable: string | null };
   limits?: Record<LimitKey, Limit>;
   replace: string[];
   clusters: Row[];
@@ -127,6 +137,17 @@ interface SizingResult {
 
 const gb = (v: unknown) => (v === null || v === undefined ? "–" : `${int(v)} GB`);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "≤2 hosts 2× (RAID-1 …) · ≤5 1.5× (RAID-5 (2+1)) · …" for the method note. */
+function vsanSteps(catalog: Catalog, arch: string): string {
+  const steps = (arch === "osa" ? catalog.vsan_policy?.osa : catalog.vsan_policy?.esa) ?? [];
+  let lo = 1;
+  return steps.map((x) => {
+    const range = x.max_hosts === null ? `${lo}+ hosts` : lo === x.max_hosts ? `${lo} hosts` : `${lo}–${x.max_hosts} hosts`;
+    lo = (x.max_hosts ?? lo) + 1;
+    return `${range} ${x.factor}× ${x.layout}`;
+  }).join(" · ");
+}
 const CONFIDENCE: Record<string, string> = { high: "pass", medium: "review", low: "neutral" };
 const VERDICT_RANK: Record<string, number> = { fits: 0, fits_with_warnings: 1, does_not_fit: 2 };
 
@@ -305,7 +326,8 @@ function FitView({ pid }: { pid: string }) {
   ];
 
   const modelCols: Col[] = [
-    { key: "label", label: "Model", sort: false, render: (m) => (m.id === req.model.id ? <b>{m.label}</b> : m.label) },
+    { key: "label", label: "Model", sort: false, render: (m) => (<>{m.id === req.model.id ? <b>{m.label}</b> : m.label}
+      {m.unavailable && <div className="sub" style={{ fontSize: 12 }}>{cap(m.unavailable)}</div>}</>) },
     { key: "vcpu", label: "vCPU", num: true, sort: false, value: (m) => m.total.vcpu, render: (m) => int(m.total.vcpu) },
     { key: "ram", label: "Memory GB", num: true, sort: false, value: (m) => m.total.ram_gb, render: (m) => int(m.total.ram_gb) },
     { key: "disk", label: "Disk GB", num: true, sort: false, value: (m) => m.total.disk_gb, render: (m) => int(m.total.disk_gb) },
@@ -319,15 +341,17 @@ function FitView({ pid }: { pid: string }) {
     {failed && <div style={{ margin: "16px 0" }}>{failed}</div>}
     <div style={{ display: "grid", gridTemplateColumns: "minmax(300px, 380px) minmax(0, 1fr)", gap: 18, alignItems: "start" }} className="sizing-grid">
       <div className="stack">
-        <Card title="Deployment model" hint={`VCF ${catalog.release} fleet sizing models`}>
+        <Card title="Deployment model" hint={`VCF ${catalog.applies_from ? `${catalog.applies_from} and later` : catalog.release} fleet sizing models · target ${data.target?.release ?? catalog.release}`}>
           <div className="stack" style={{ gap: 6 }} role="radiogroup" aria-label="Deployment model">
             {catalog.models.map((m) => (
               <label key={m.id} className={`choice${f.model === m.id ? " on" : ""}`}>
                 <input type="radio" name="model" checked={f.model === m.id} onChange={() => set("model", m.id)} />
-                <span><b>{m.label}</b> <span className="muted">· {m.ha ? "high availability" : "standalone"}</span><div className="sub">{m.description}</div></span>
+                <span><b>{m.label}</b> <span className="muted">· {m.ha ? "high availability" : "standalone"}
+                  {m.min_release && <> · VCF {m.min_release}+</>}</span><div className="sub">{m.description}</div></span>
               </label>
             ))}
           </div>
+          {data.target?.unavailable && <div style={{ marginTop: 10 }}><Banner kind="warn">{cap(data.target.unavailable)}.</Banner></div>}
           <div style={{ marginTop: 12 }}>
             <Segmented label="VCF instance" value={f.instance} onChange={(v) => set("instance", v)}
               options={[{ key: "first", label: "First instance (fleet)" }, { key: "additional", label: "Additional instance" }]} />
@@ -401,14 +425,27 @@ function FitView({ pid }: { pid: string }) {
           <div className="help" style={{ marginTop: 8 }}>{catalog.workload_domain.description}</div>
         </Card>
 
-        <Card title="Capacity rules" actions={<button className="btn ghost sm" onClick={() => setFormRaw({ ...f, cpu_ratio: null, mem_ratio: null, ha_failures: null, ds_fill_pct: null, vsan_overhead: 1.5 })}>Project defaults</button>}>
+        <Card title="Capacity rules" actions={<button className="btn ghost sm" onClick={() => setFormRaw({ ...f, cpu_ratio: null, mem_ratio: null, ha_failures: null, ds_fill_pct: null, vsan_overhead: null })}>Project defaults</button>}>
           <div className="grid g2" style={{ gap: 12 }}>
             <Field label="vCPU : pCore">{numberField("cpu_ratio", f.cpu_ratio ?? rules.cpu_ratio, (v) => set("cpu_ratio", v))}</Field>
             <Field label="vRAM : RAM">{numberField("mem_ratio", f.mem_ratio ?? rules.mem_ratio, (v) => set("mem_ratio", v))}</Field>
             <Field label="Host failures to tolerate">{numberField("ha_failures", f.ha_failures ?? rules.ha_failures, (v) => set("ha_failures", v))}</Field>
             <Field label="Datastore fill limit %">{numberField("ds_fill_pct", f.ds_fill_pct ?? rules.ds_fill_pct, (v) => set("ds_fill_pct", v))}</Field>
-            <Field label="vSAN policy overhead ×" help="RAID-1 2.0 · RAID-5 1.33–1.5 · RAID-6 1.5">
-              {numberField("vsan_overhead", f.vsan_overhead, (v) => set("vsan_overhead", v))}</Field>
+            <Field label="vSAN policy overhead" help={f.vsan_overhead === null
+              ? "By cluster size: the vSAN default policy for the host count, as the 9.1.2 planning workbook sizes it"
+              : "RAID-1 2.0 · RAID-5 1.25–1.5 · RAID-6 1.5"}>
+              <select className="input" aria-label="vSAN policy overhead" value={f.vsan_overhead === null ? `auto-${f.vsan_arch}` : "fixed"}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "fixed") setFormRaw({ ...f, vsan_overhead: 1.5 });
+                  else setFormRaw({ ...f, vsan_overhead: null, vsan_arch: v === "auto-osa" ? "osa" : "esa" });
+                }}>
+                <option value="auto-esa">Auto · vSAN ESA</option>
+                <option value="auto-osa">Auto · vSAN OSA</option>
+                <option value="fixed">Fixed factor</option>
+              </select>
+              {f.vsan_overhead !== null && <div style={{ marginTop: 6 }}>{numberField("vsan_overhead", f.vsan_overhead, (v) => set("vsan_overhead", v))}</div>}
+            </Field>
           </div>
           <div className="help" style={{ marginTop: 8 }}>Defaults come from the project settings (warning ratios, host failures, datastore threshold).</div>
         </Card>
@@ -489,9 +526,12 @@ function FitView({ pid }: { pid: string }) {
 
         <p className="muted" style={{ fontSize: 12.5 }}>
           Method: capacity after losing the {int(rules.ha_failures)} largest host(s) × {num(rules.cpu_ratio, 2)} vCPU : pCore and {num(rules.mem_ratio, 2)} vRAM : RAM;
-          storage on datastores mounted by every host, up to {int(rules.ds_fill_pct)}% full ({num(rules.vsan_overhead, 2)}× on vSAN). Clustered components
+          storage on datastores mounted by every host, up to {int(rules.ds_fill_pct)}% full ({rules.vsan_overhead
+            ? `${num(rules.vsan_overhead, 2)}× on vSAN`
+            : `on vSAN × the ${String(rules.vsan_arch).toUpperCase()} default policy for the cluster size: ${vsanSteps(catalog, rules.vsan_arch)}`}). Clustered components
           need one host per node plus the failures to tolerate; the largest VM must fit on the smallest host; the hosts must be able to run VCF 9.1.
           Requirement source: <a href={req.source} target="_blank" rel="noreferrer">VCF {catalog.release} fleet sizing models</a>.
+          {catalog.release_note ? ` ${catalog.release_note}` : ""}
         </p>
       </div>
     </div>

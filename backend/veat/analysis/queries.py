@@ -531,13 +531,16 @@ def readiness(cur: Cur, s: dict[str, Any]) -> dict[str, Any]:
         "checklist": [{**item, "reference": pack.get("sources", {}).get(item.get("ref") or "") or item.get("reference"),
                        "status": state.get(item["id"], {}).get("status", "open"),
                        "note": state.get(item["id"], {}).get("note", "")}
-                      for item in vcf["checklist"] if _applies(item, has_sv)],
+                      for item in vcf["checklist"] if _applies(item, has_sv, release["id"])],
     }
 
 
-def _applies(item: dict[str, Any], has_supervisor: bool) -> bool:
-    """Checklist items can be conditional: ``requires: supervisor`` only when the project has Supervisor data."""
-    return item.get("requires") != "supervisor" or has_supervisor
+def _applies(item: dict[str, Any], has_supervisor: bool, release_id: str | None = None) -> bool:
+    """Checklist items can be conditional: ``requires: supervisor`` only when the project has Supervisor data,
+    ``releases`` only for those target VCF releases."""
+    if item.get("requires") == "supervisor" and not has_supervisor:
+        return False
+    return not item.get("releases") or release_id is None or release_id in item["releases"]
 
 
 def findings_summary(cur: Cur, track: str) -> dict[str, Any]:

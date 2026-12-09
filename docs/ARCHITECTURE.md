@@ -188,7 +188,17 @@ half-analysed project. A failed import rolls back completely.
   *review* with warnings or open manual prerequisites, otherwise *ready*.
 - The vCenter release comes from the RVTools vSource build (or version + patch level) matched to the
   `vcenter_builds` table; the 9.1.x release rules decide which 8.0 U3 patches can be converged or imported, and
-  the back-in-time rule rejects builds released after the target's GA.
+  the back-in-time rule rejects builds released after the target's GA, except for importing an 8.0 U3 vCenter or
+  host (import onboards them on their current build, KB 450972).
+- Release flags in `vcf.converge_import.releases.<id>`: `multi_vmk` (9.1.2: several management and vMotion
+  VMkernel adapters per host are supported; earlier releases fail several vMotion adapters) and `mgmt_vlan_any`
+  (9.1.2: a vCenter on a management VLAN other than the VCF management VLAN); `note` is shown on the page.
+  Every host needs at least one management and one vMotion adapter (traffic read from port group names: warning).
+- Management-domain capacity keeps `capacity_reserve_pct` (20%) free: `mgmt.evaluate(..., reserve_pct=20)` warns,
+  as the VCF Installer does, when CPU, memory or storage fit only without the reserve. A model with
+  `min_release` above the target (Small HA before 9.1.1) is a warning.
+- vSAN overhead: `rules.vsan_overhead` None means by cluster size (`mgmt.vsan_factor`, table
+  `vcf.mgmt_sizing.vsan_policy` for ESA and OSA); a number is a fixed factor.
 - The **recommended path**: the vCenter with management-tagged clusters, core management appliances or the most
   hosts is the convergence candidate; every other vCenter is an import candidate. The management-domain cluster
   is the one tagged Management, else the one running the vCenter VM, else the largest; its capacity is checked

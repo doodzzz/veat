@@ -32,13 +32,15 @@ interface ConvergeData {
   release: { id: string; label: string; ga: string };
   releases: { id: string; label: string; ga: string }[];
   model: { id: string; label: string; ha: boolean };
-  models: { id: string; label: string; ha: boolean }[];
+  models: { id: string; label: string; ha: boolean; unavailable?: string | null }[];
   requirement: Row;
   supervisor_size: string;
   supervisor_requested: string;
   supervisor_detected: { size: string; supervisor: string; cluster: string } | null;
   supervisor_sizes: string[];
   note: string;
+  /** What the target VCF release changes for convergence and import (back-in-time, newly supported layouts). */
+  release_note?: string | null;
   sources: Record<string, string>;
   min_vcenter: Record<PathId, string>;
   min_esx: Record<PathId, string>;
@@ -92,7 +94,7 @@ function PathBox({ vc, path, data, model, supervisor, onModel, onSupervisor }: {
               </> : <span className="muted">No cluster found</span>}
               <div className="row no-print" style={{ gap: 6, marginTop: 6 }}>
                 <select className="input sm" value={model} onChange={(e) => onModel(e.target.value)} aria-label="VCF sizing model">
-                  {data.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  {data.models.map((m) => <option key={m.id} value={m.id}>{m.label}{m.unavailable ? ` (not in ${data.release.label})` : ""}</option>)}
                 </select>
                 <select className="input sm" value={supervisor} onChange={(e) => onSupervisor(e.target.value)} aria-label="Supervisor control plane size">
                   {data.supervisor_sizes.map((s) => (
@@ -276,10 +278,12 @@ function ConvergeBody() {
           )}
         </div>
         <p className="muted" style={{ fontSize: 12.5 }}>
-          {data.note} Sources: <a href={data.sources.converge} target="_blank" rel="noreferrer">supported configurations</a>,{" "}
+          {data.note}{data.release_note ? <> <b>{data.release.label}:</b> {data.release_note}</> : null} Sources:{" "}
+          <a href={data.sources.converge} target="_blank" rel="noreferrer">supported configurations</a>,{" "}
           <a href={data.sources.import} target="_blank" rel="noreferrer">import an existing vCenter</a>,{" "}
           <a href={data.sources.back_in_time} target="_blank" rel="noreferrer">KB 450972</a>,{" "}
-          <a href={data.sources.vcenter_builds} target="_blank" rel="noreferrer">vCenter builds</a>.
+          <a href={data.sources.vcenter_builds} target="_blank" rel="noreferrer">vCenter builds</a>
+          {data.sources.installer_912 && <>, <a href={data.sources.installer_912} target="_blank" rel="noreferrer">VCF Installer 9.1.2 release notes</a></>}.
           {" "}Upgrading the converged or imported domains to 9.1 is assessed on the VCF 9.1 readiness page.
         </p>
       </div>

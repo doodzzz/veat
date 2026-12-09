@@ -67,6 +67,7 @@ def test_kubernetes_windows():
     assert supervisor.minor_num("1.32") == 132 and supervisor.minor_num("") is None
     assert supervisor.k8s_window("9.1.0") == (130, 132)
     assert supervisor.k8s_window("9.1.1") == (132, 134)
+    assert supervisor.k8s_window("9.1.2") == (133, 135)
     assert supervisor.k8s_window("8.0") is None
 
 
@@ -81,7 +82,7 @@ def test_supervisor_rules(sv_db, vpc_db):
     assert [f[0] for f in findings(sv_db, "SV-SERVICE-PENDING")] == ["vSphere Kubernetes Service on sv-ruh-mgmt"]
     assert [f[0] for f in findings(sv_db, "SV-UPDATE-AVAILABLE")] == ["sv-ruh-prod"]
     assert "1.30" in findings(sv_db, "SV-UPDATE-AVAILABLE")[0][3] and "vmware" not in findings(sv_db, "SV-UPDATE-AVAILABLE")[0][3]
-    # the default target is 9.1.1, whose vCenter supports Kubernetes 1.32-1.34
+    # the default target is 9.1.2, whose vCenter supports Kubernetes 1.33-1.35
     assert [f[0] for f in findings(sv_db, "SV-K8S-BELOW")] == ["sv-ruh-mgmt", "sv-ruh-prod"]
     ipb = findings(vpc_db, "SV-IPBLOCK-USAGE")
     assert [(f[0], f[2]) for f in ipb] == [("ext-ruh", "medium")]
@@ -116,8 +117,11 @@ def test_supervisor_findings_roll_up_to_their_clusters(sv_db):
 
 def test_conditional_checklist_items(sv_db):
     items = {i["id"]: i for i in queries.readiness(sv_db, settings.defaults())["checklist"]}
-    assert {"sv-vlcm-db", "sv-clusterclass", "sv-upgrade-order"} <= set(items)
-    assert items["sv-vlcm-db"]["reference"].startswith("https://knowledge.broadcom.com/")
+    # default target 9.1.2: the KB 455737 vLCM check applies to 9.1.0/9.1.1 only; the 9.1.2 backup-format item appears
+    assert {"sv-clusterclass", "sv-upgrade-order", "vc-backup-912"} <= set(items) and "sv-vlcm-db" not in items
+    old = {i["id"]: i for i in queries.readiness(sv_db, settings.resolve({"vcf_release": "9.1.1"}))["checklist"]}
+    assert {"sv-vlcm-db", "sv-clusterclass", "sv-upgrade-order"} <= set(old) and "vc-backup-912" not in old
+    assert old["sv-vlcm-db"]["reference"].startswith("https://knowledge.broadcom.com/")
 
 
 # ---- networking ------------------------------------------------------------------------------------------------------
@@ -214,10 +218,10 @@ def test_supervisors_api(client, project, vpc_project):
     assert client.get(f"/api/projects/{project}/supervisors").json() == {"present": False}
     d = client.get(f"/api/projects/{vpc_project}/supervisors").json()
     assert d["present"] and d["summary"]["supervisors"] == 2 and d["summary"]["vpcs"] == 2
-    assert d["summary"]["ip_block_max_pct"] == 85.0 and d["window"]["release"] == "9.1.1"
+    assert d["summary"]["ip_block_max_pct"] == 85.0 and d["window"]["release"] == "9.1.2"
     sup = {x["supervisor"]: x for x in d["supervisors"]}
     assert sup["sv-ruh-prod"]["networking"] == "NSX VPC" and sup["sv-ruh-prod"]["in_window"] is False
-    assert sup["sv-ruh-prod"]["window_side"] == "below" and sup["sv-ruh-mgmt"]["window_side"] == "below"   # 9.1.1: 1.32-1.34
+    assert sup["sv-ruh-prod"]["window_side"] == "below" and sup["sv-ruh-mgmt"]["window_side"] == "below"   # 9.1.2: 1.33-1.35
     assert {n["namespace"]: n["no_limits"] for n in d["namespaces"]}["sandbox"] == ["CPU", "memory"]
     for key in ("networks", "services", "vm_classes", "zones", "projects", "vpcs", "subnets", "profiles", "ip_blocks", "ranges"):
         assert isinstance(d[key], list)
