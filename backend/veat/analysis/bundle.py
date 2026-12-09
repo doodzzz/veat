@@ -18,7 +18,7 @@ import duckdb
 
 from .. import __version__
 from ..store import rows
-from . import converge, deck, grid, memtier, mgmt, network, queries, refdata, report, roles, supervisor, vcd
+from . import clouddir, converge, deck, grid, memtier, mgmt, network, queries, refdata, report, roles, supervisor, vcd
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -49,11 +49,13 @@ def collect(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> dict[str, A
         "sizing": {m["id"]: mgmt.sizing(cur, {"model": m["id"]}, s) for m in models},
         "models": [{"id": m["id"], "label": m["label"]} for m in models],
         "components": mgmt.components(cur),
-        "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") else None,
+        "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") and not clouddir.present(cur) else None,
+        "cloud": clouddir.overview(cur) if clouddir.present(cur) else None,
+        "cloud_targets": clouddir.targets(cur, s) if clouddir.present(cur) else [],
         "supervisors": supervisor.overview(cur, s["vcf_release"]),
         "gpus": queries.gpus(cur),
         "memtier": memtier.analysis(cur, s),
-        "sources": rows(cur, """SELECT id, filename, vcenter, vcenter_version, rvtools_version, exported_at, imported_at
+        "sources": rows(cur, """SELECT id, filename, vcenter, vcenter_version, rvtools_version, exported_at, imported_at, kind
                                 FROM source ORDER BY id"""),
         "hosts_by_verdict": rows(cur, """SELECT r.verdict, count(*) AS hosts FROM host_readiness r GROUP BY 1"""),
         "datacenters": rows(cur, "SELECT DISTINCT datacenter FROM host_x WHERE datacenter IS NOT NULL ORDER BY 1"),
@@ -337,6 +339,10 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
             ("os", "Guest OS"), ("networks", "Networks"), ("ips", "IP addresses"), ("cluster", "Cluster"), ("host", "Host"),
             ("readiness", "VCF 9.1 readiness")]))
 
+    cd = d.get("cloud")
+    if cd:
+        add_cloud(add, cur, d)
+
     sv = d["supervisors"]
     if sv.get("present"):
         add("supervisors", "vSphere Supervisors (VEAT Collector): status, Kubernetes version, networking, load balancer, size and usage",
@@ -448,6 +454,77 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
             [c.label + (" (MiB)" if c.fmt == "mib" else " (%)" if c.fmt == "pct" else " (MHz)" if c.fmt == "mhz" else "") for c in e.columns],
             [list(r) for r in cur.execute(f'SELECT {", ".join(chr(34) + c.key + chr(34) for c in e.columns)} FROM "{e.table}"').fetchall()]))
     return out
+
+
+def add_cloud(add: Any, cur: Cur, d: dict[str, Any]) -> None:
+    """The Cloud Director and VCF Automation CSVs."""
+    cd, tg = d["cloud"], d["cloud_targets"]
+    by = {(t["source_id"], t["org"]["name"]): t for t in tg}
+    add("cloud-director-organizations", "VMware Cloud Director organizations (VEAT Collector) with their VCF Automation migration verdict and design",
+        _pick([{**o, "idp": ", ".join(o["idps"]), "pvdc_list": ", ".join(o["pvdcs"]),
+                "tgw": (by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("design", {}).get("tgw"),
+                "conn": (by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("design", {}).get("connectivity"),
+                "ns": len((by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("namespaces", []))} for o in cd["orgs"]], [
+            ("name", "Organization"), ("display_name", "Display name"), ("vdcs", "Org VDCs"), ("pvdc_list", "Provider VDCs"),
+            ("vapps", "vApps"), ("vms", "VMs"), ("vms_on", "VMs on"), ("vcpu_on", "vCPU on"), ("mem_on_mib", "Memory on MiB"),
+            ("edges", "Edge gateways"), ("networks", "Networks"), ("routed_nets", "Routed"), ("isolated_nets", "Isolated"),
+            ("imported_nets", "Imported"), ("nat_rules", "NAT rules"), ("fw_rules", "Firewall rules"), ("ipsec_tunnels", "IPsec tunnels"),
+            ("lb_services", "LB services"), ("dfw_rules", "DFW rules"), ("idp", "Identity"), ("verdict", "VCF Automation migration"),
+            ("blockers", "Blockers"), ("remediations", "Remediate"), ("reviews", "Review"), ("tgw", "Transit gateway"),
+            ("conn", "Connectivity design"), ("ns", "vSphere Namespaces")]))
+    add("cloud-director-org-vdcs", "Org VDCs with allocation, use and their VCF Automation region quota",
+        _query(cur, """SELECT org AS "Organization", name AS "Org VDC", allocation_model AS "Allocation model", pvdc AS "Provider VDC",
+                              enabled AS "Enabled", vdc_group AS "VDC group", cpu_limit_mhz AS "CPU limit MHz", cpu_reserved_mhz AS "CPU reserved MHz",
+                              cpu_used_mhz AS "CPU used MHz", mem_limit_mib AS "Memory limit MiB", mem_reserved_mib AS "Memory reserved MiB",
+                              mem_used_mib AS "Memory used MiB", storage_limit_mib AS "Storage limit MiB", storage_used_mib AS "Storage used MiB",
+                              vm_count AS "VMs", vms_on AS "VMs on", vapp_count AS "vApps", fast_provisioning AS "Fast provisioning",
+                              array_to_string(edges, ', ') AS "Edge gateways", network_count AS "Networks"
+                       FROM cd_vdc_x ORDER BY org, name"""))
+    add("cloud-director-edge-gateways", "Edge gateways with uplinks and services",
+        _query(cur, """SELECT org AS "Organization", name AS "Edge gateway", owner AS "Owner", owner_type AS "Owner type",
+                              array_to_string(uplink_list, ', ') AS "Provider gateways", primary_ip AS "Primary IP", edge_cluster AS "Edge cluster",
+                              snat_rules AS "SNAT", dnat_rules AS "DNAT", fw_user_rules AS "Firewall user rules", ipsec_tunnels AS "IPsec tunnels",
+                              static_routes AS "Static routes", bgp AS "BGP", local_as AS "Local AS", virtual_services AS "LB virtual services",
+                              dns_forwarder AS "DNS forwarder", status AS "Status"
+                       FROM cd_edge_x ORDER BY org, name"""))
+    add("cloud-director-networks", "Org VDC networks with kind, owner, edge gateway and use",
+        _query(cur, """SELECT n.org AS "Organization", n.name AS "Network", n.kind AS "Kind", n.owner AS "Owner", n.connected_to AS "Edge gateway",
+                              n.gateway_cidr AS "Gateway CIDR", n.ip_ranges AS "IP ranges", n.used_ips AS "Used IPs", u.vms AS "VMs",
+                              u.vapps AS "vApps", n.shared AS "Shared", n.backing_type AS "Backing type", n.backing AS "Backing"
+                       FROM cd_net_x n LEFT JOIN cd_net_use u USING (net_id) ORDER BY n.org, n.owner, n.name"""))
+    add("cloud-director-vms", "Cloud Director VMs with their vCenter VM, cluster and VCF 9.1 readiness",
+        _query(cur, """SELECT v.org AS "Organization", v.vdc AS "Org VDC", v.vapp AS "vApp", v.name AS "VM", v.status AS "Status",
+                              v.vcpus AS "vCPU", v.memory_mib AS "Memory MiB", v.disk_mib AS "Disk MiB", v.primary_ip AS "IP", v.network AS "Network",
+                              v.guest_os AS "Guest OS", v.sizing_policy AS "Sizing policy", v.storage_policy AS "Storage policy",
+                              v.vc_vm AS "VM in vCenter", v.vc_cluster AS "Cluster", v.vc_host AS "Host", v.vc_match AS "vCenter match",
+                              r.verdict AS "VCF 9.1 readiness"
+                       FROM cd_vm_x v LEFT JOIN cluster_readiness r ON r.source_id = v.vc_source AND r.cluster = v.vc_cluster
+                       ORDER BY v.org, v.vdc, v.vapp, v.name"""))
+    add("vcfa-mapping", "Cloud Director objects and their VCF Automation 9.1 counterparts, per organization",
+        _pick([{**m, "org": t["org"]["name"]} for t in tg for m in t["vcfa"]["mapping"]], [
+            ("org", "Organization"), ("vcd", "Cloud Director"), ("count", "Count"), ("examples", "In this organization"),
+            ("vcfa", "VCF Automation 9.1"), ("target", "Becomes"), ("how_label", "How"), ("note", "Note")]))
+    add("vcfa-gaps", "Gaps and workarounds per organization",
+        _pick([{**g, "org": t["org"]["name"]} for t in tg for g in t["vcfa"]["gaps"]], [
+            ("org", "Organization"), ("title", "Gap"), ("count", "Count"), ("impact", "Impact"), ("workaround", "Workaround")]))
+    add("vcfa-namespaces", "vSphere Namespaces (one per vApp) with their region quota and subnets",
+        _pick([{**n, "org": t["org"]["name"], "subs": ", ".join(n["subnets"]), "cls": ", ".join(n["vm_classes"])}
+               for t in tg for n in t["vcfa"]["namespaces"]], [
+            ("org", "Organization"), ("name", "Namespace"), ("vapp", "From vApp"), ("region_quota", "Region quota (Org VDC)"),
+            ("region", "Region (Provider VDC)"), ("vms", "VMs"), ("vcpu", "vCPU"), ("memory_gib", "Memory GiB"), ("subs", "Subnets"),
+            ("cls", "VM classes")]))
+    add("vcfa-subnets", "VPC subnets from the Org VDC networks",
+        _pick([{**x, "org": t["org"]["name"]} for t in tg for x in t["vcfa"]["subnets"]], [
+            ("org", "Organization"), ("vpc", "VPC"), ("name", "Subnet"), ("from", "From network"), ("cidr", "CIDR"), ("type", "Subnet type"),
+            ("how", "How"), ("why", "Why"), ("vms", "VMs")]))
+    add("vcfa-transit-gateways", "Transit gateways (one per edge gateway) with model, services and firewall migration",
+        _pick([{**x, "org": t["org"]["name"], "conn": ", ".join(x["connections"]), "svc": ", ".join(x["services"]),
+                "why": ", ".join(x["reasons"] + x["stateful"])} for t in tg for x in t["vcfa"]["transit_gateways"]], [
+            ("org", "Organization"), ("name", "Transit gateway"), ("from", "From edge gateway"), ("model", "Model"), ("conn", "External connections"),
+            ("svc", "Services"), ("why", "Edge services in use"), ("firewall", "Firewall migration")]))
+    add("vcfa-migration-checks", "VCF Automation migration checks (provider-wide and per organization)",
+        _pick(cd["org_checks"], [("readiness", "Impact"), ("title", "Check"), ("org", "Organization"), ("object_type", "Object type"),
+                                 ("object", "Object"), ("detail", "Detail"), ("recommendation", "What to do"), ("reference", "Reference")]))
 
 
 # ---- bundle ----------------------------------------------------------------------------------------------------

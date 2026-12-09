@@ -73,6 +73,11 @@ export interface ProjectStats {
   /** Physical GPUs of the hosts and GPU devices of the VMs (VEAT Collector 1.6+ exports only). */
   gpus?: number;
   vm_gpus?: number;
+  /** vCenter exports, and VMware Cloud Director exports with their organizations and VMs (VEAT Collector 1.8+). */
+  vcenters?: number;
+  vcd_sites?: number;
+  vcd_orgs?: number;
+  vcd_vms?: number;
   refpack?: string;
   target_version?: string;
   analysis_seconds?: number;

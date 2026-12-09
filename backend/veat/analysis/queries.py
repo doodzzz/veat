@@ -42,7 +42,7 @@ def _dist(cur: Cur, sql: str) -> list[dict]:
 
 def overview(cur: Cur) -> dict[str, Any]:
     totals = one(cur, """
-        SELECT (SELECT count(*) FROM source) AS vcenters,
+        SELECT (SELECT count(*) FROM source WHERE kind = 'vcenter') AS vcenters,
                (SELECT count(DISTINCT (source_id, datacenter)) FROM host_x) AS datacenters,
                (SELECT count(*) FROM cluster_x WHERE NOT standalone) AS clusters,
                h.hosts, h.sockets, h.cores, h.memory_gib, h.cpu_used_pct, h.mem_used_pct, h.licensed_cores,

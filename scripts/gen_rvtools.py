@@ -6,6 +6,7 @@ every VEAT rule has something to find. Output is deterministic for a given seed.
 
     python scripts/gen_rvtools.py out.xlsx --vms 1500
     python scripts/gen_rvtools.py big.xlsx --vms 20000 --seed 7
+    python scripts/gen_rvtools.py vc.xlsx --collector --vcd vcd.xlsx   # plus the Cloud Director workbook
 """
 
 from __future__ import annotations
@@ -417,9 +418,10 @@ def wchoice(rng, items):
 
 
 def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", collector: bool = False,
-          vpc: bool = False) -> dict:
+          vpc: bool = False, vcd: str | None = None) -> dict:
     """Write a synthetic export. ``collector``: as VEAT Collector writes it (its vMetaData plus the Supervisor and
-    VPC sheets); ``vpc`` (implies ``collector``): a vCenter 9.0 whose Supervisor uses NSX VPC networking."""
+    VPC sheets); ``vpc`` (implies ``collector``): a vCenter 9.0 whose Supervisor uses NSX VPC networking.
+    ``vcd``: also write, to that path, the VEAT Collector Cloud Director workbook of the tenants on RUH-PROD-02."""
     collector = collector or vpc
     rng = random.Random(seed)
     # Larger estates are modelled as additional copies of each cluster, never as oversized clusters.
@@ -665,6 +667,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
     pvdc_uuid: dict[str, str] = {}
     vcd_rp: dict[str, str] = {}
     vcd_ip: dict[tuple, int] = {}
+    vcd_vms: list[dict] = []        # tenant VMs as Cloud Director sees them (for --vcd); consumes no random numbers
 
     # VM addresses: unique per site and VLAN (a /24 per VLAN, spilling into 10.<site+1>... on large estates)
     ip_next: dict[tuple, int] = {}
@@ -729,6 +732,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         dns = dns_override or f"{name}.corp.example"
         dns_override = None
         tenant = None
+        tenant_vapp = None
         if c["name"].startswith("RUH-PROD-02") and not appliance:
             # a VCD tenant VM: Org VDC resource pool under the PVDC's "System vDC", tenant folders, VCD naming
             o = vrng.choices(vcd_orgs, weights=[x["weight"] for x in vcd_orgs], k=1)[0]
@@ -746,6 +750,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
             vcd_rp[rp] = vdc["model"]
             folder = f"/{c['dc']}/vm/VCD/{o['org']} ({o['uuid']})/{vdc['name']} ({vdc['uuid']})/{vapp} ({vapp_uuid})"
             tenant = (o, vdc, role)
+            tenant_vapp = (vapp, vapp_uuid, base)
 
         # tools
         tr = rng.random()
@@ -946,6 +951,13 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
                          "Upgrade Policy": "manual", "Sync time": rng.random() < 0.05, "App status": "", "Heartbeat status": "green" if on else "gray",
                          "Kernel Crash state": False, "Operation Ready": on, "State change support": True, "Interactive Guest": False})
         host["vms"].append(dict(on=on, cpus=cpus, mem=mem_mib, consumed=consumed, ballooned=ballooned, swapped=swapped))
+        if tenant and not template:      # templates live in catalogs, not as Cloud Director VMs
+            o, vdc, role = tenant
+            vcd_vms.append(dict(name=name, base=tenant_vapp[2], vapp=tenant_vapp[0], vapp_uuid=tenant_vapp[1], o=o, vdc=vdc,
+                                role=role, vm_id=vm_id, power=power, on=on, cpus=cpus, cps=cpus // sockets, mem=mem_mib,
+                                disks=[d["Capacity MiB"] for d in disk_rows], thin=[d["Thin"] for d in disk_rows],
+                                ds=ds["name"], host=host["name"], os=os_cfg, hw=hw, tools=tools, firmware=firmware,
+                                nets=[(n["pg"], n["ip"], n["adapter"]) for n in nets], created=created, cluster=c["cname"]))
         st = rp_stats.setdefault(rp, [0, 0, 0])
         st[0] += 1
         st[1] += on
@@ -1155,6 +1167,10 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
             b.add(sheet, {**row, **tail})
     b.close()
     stats.update(hosts=len(hosts), clusters=sum(1 for c in CLUSTERS if not c.get("standalone")), datastores=len(datastores))
+    if vcd:
+        pv = [c for c in CLUSTERS if c["name"].startswith("RUH-PROD-02")]
+        stats["vcd"] = vcd_book(vcd, seed=seed, vcenter=vcenter, vc_uuid=vc_uuid, orgs=vcd_orgs, vms=vcd_vms, pvdcs=pv,
+                                ds_by_cluster=ds_by_cluster)
     return stats
 
 
@@ -1268,6 +1284,453 @@ def gpu_rows(b: "Book", hosts: list[dict], tail: dict, grng: random.Random) -> N
                                "Host vGPU profiles": VGPU_TYPES.get(did, "") if use == "vgpu" else "", **tail})
 
 
+# ---- VEAT Collector 1.8: the Cloud Director workbook of the tenants on RUH-PROD-02 ------------------------------
+# What each demo organization looks like in Cloud Director: its edge gateways (name, owner, uplinks), which Org VDCs
+# route their networks through which edge, which are isolated, and the identity provider of its users. Planted for
+# the VCF Automation migration checks: VCD 10.6.1.2 (the Migration Tool needs 10.6.2), Container Service and Data
+# Solutions extensions (RPQ), an IPv6 rule and a custom application port profile on bluefin's edge firewall, a VM
+# group in cedar's edge firewall and distributed firewall rules, isolated and fast-provisioned DEV/TEST VDCs, local
+# users only in acme, an imported VLAN network and a named disk in nimbus, nimbus's two exits (MPLS VRF + Internet).
+VCD_PLAN = {
+    "ACME": dict(display="Acme Logistics", idp="INTEGRATED", ext_ip=21,
+                 edges=[("acme-edge-01", "ACME-PROD-OVDC", ["ruh-pgw-internet"], "RUH-EDGE-CL01")],
+                 routed={"ACME-PROD-OVDC": "acme-edge-01"}, fast={"ACME-DEV-OVDC"}, lb=True, dnat=True),
+    "BLUEFIN": dict(display="Bluefin Retail", idp="SAML", ext_ip=31,
+                    edges=[("bluefin-edge-01", "BLUEFIN-PROD-OVDC", ["ruh-pgw-internet"], "RUH-EDGE-CL01")],
+                    routed={"BLUEFIN-PROD-OVDC": "bluefin-edge-01"}, ipsec=True, ipv6=True, custom_app=True),
+    "CEDAR": dict(display="Cedar Health", idp="LDAP", ext_ip=35, group="cedar-dcg",
+                  edges=[("cedar-dcg-edge", "cedar-dcg", ["ruh-pgw-internet"], "RUH-EDGE-CL01")],
+                  routed={"CEDAR-PROD-OVDC": "cedar-dcg-edge", "CEDAR-DR-OVDC": "cedar-dcg-edge"}, vm_group=True, dfw=True),
+    "NIMBUS": dict(display="Nimbus Fintech", idp="OAUTH", ext_ip=41,
+                   edges=[("nimbus-prod-edge", "NIMBUS-PROD-OVDC", ["ruh-pgw-nimbus-mpls", "ruh-pgw-internet"], "RUH-EDGE-CL02"),
+                          ("nimbus-dev-edge", "NIMBUS-DEV-OVDC", ["ruh-pgw-internet"], "RUH-EDGE-CL01")],
+                   routed={"NIMBUS-PROD-OVDC": "nimbus-prod-edge", "NIMBUS-DEV-OVDC": "nimbus-dev-edge"}, bgp=True,
+                   named_disk=True, imported=True, disabled={"NIMBUS-TEST-OVDC"}, expired={"NIMBUS-TEST-OVDC"}),
+}
+VCD_MODEL = {"reservation": "Reservation pool", "allocation": "Allocation pool", "elastic": "Flex", "payg": "Pay-As-You-Go"}
+VCD_SIZING = [("small-2x4", 2, 4096), ("medium-4x8", 4, 8192), ("large-8x32", 8, 32768), ("xlarge-16x128", 16, 131072)]
+
+
+class VcdBook:
+    """The Cloud Director workbook, sheets and headers taken from VEAT's own schema (identical to the collector's)."""
+
+    def __init__(self, path: str, server: str):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+        from veat.rvtools.schema import VCD_TABS  # noqa: PLC0415
+        self.server = server
+        self.b = Book(path)
+        self.cols: dict[str, list] = {}
+        for t in VCD_TABS:
+            self.b.sheet(t.sheet, [c.label for c in t.columns])
+            self.cols[t.sheet] = t.columns
+        self.n: dict[str, int] = {}
+
+    def add(self, sheet: str, **kw):
+        cols = self.cols[sheet]
+        unknown = set(kw) - {c.name for c in cols}
+        assert not unknown, (sheet, unknown)
+        kw["vcd_server"] = self.server
+        self.b.add(sheet, {c.label: kw.get(c.name, "") for c in cols})
+        self.n[sheet] = self.n.get(sheet, 0) + 1
+
+    def close(self):
+        self.b.close()
+
+
+def vcd_book(path: str, *, seed: int, vcenter: str, vc_uuid: str, orgs: list[dict], vms: list[dict], pvdcs: list[dict],
+             ds_by_cluster: dict[str, list[dict]]) -> dict:
+    r = random.Random(seed * 7_000_003 + 29)
+    uid = lambda: str(uuid.UUID(int=r.getrandbits(128)))  # noqa: E731
+    vb = VcdBook(path, "vcd01.cloud.example")
+    vc_name, nsx = "ruh-vc01", "ruh-nsxmgr"
+    ver = "10.6.1.2"
+    by_vdc: dict[str, list[dict]] = {}
+    for v in vms:
+        by_vdc.setdefault(v["vdc"]["name"], []).append(v)
+    pvdc_of = {c["cname"]: f"RUH-PVDC-{i + 1:02d}" for i, c in enumerate(pvdcs)}
+    vdc_pvdc: dict[str, str] = {}
+    for v in vms:
+        vdc_pvdc.setdefault(v["vdc"]["name"], pvdc_of[v["cluster"]])
+
+    # ---------------- provider
+    for i, cell in enumerate(("ruh-vcd-cell01", "ruh-vcd-cell02")):
+        vb.add("vcdCell", name=cell, primary_ip=f"10.20.110.{31 + i}", active=True, version=f"{ver}.24818364",
+               build_date=datetime(2026, 5, 14, 3, 12))
+    hosts = [h for c in pvdcs for h in c["host_objs"]]
+    on = [v for v in vms if v["on"]]
+    vb.add("vcdVCenter", name=vc_name, url=f"https://{vcenter}", version="8.0.3", enabled=True, status="READY",
+           listener_state="CONNECTED", cluster_health="GREEN", supported=True, busy=False, tenant_scoped=False,
+           provider_scoped=True, clusters=len(pvdcs), vms=len(vms), vms_on=len(on),
+           cpu_total_mhz=sum(h["cores"] * h["c"]["mhz"] for h in hosts), cpu_reserved_mhz=0,
+           mem_total_mib=sum(h["ram_mib"] for h in hosts), mem_reserved_mib=0, proxy=False, uuid=vc_uuid,
+           disk_mib=int(sum(d["cap"] for c in pvdcs for d in ds_by_cluster[c["cname"]])),
+           disk_free_mib=int(sum(d["cap"] - d["in_use"] for c in pvdcs for d in ds_by_cluster[c["cname"]])), disk_uncommitted_mib=0)
+    vb.add("vcdNsxManager", name=nsx, url="https://ruh-nsxmgr.corp.example", deployment_type="NSX_T",
+           provider_scope="nsx-ruh", description="Riyadh NSX Manager cluster", id=uid())
+    sp_names = ("Gold - FC", "Silver - FC")
+    for c in pvdcs:
+        pname = pvdc_of[c["cname"]]
+        vdcs_here = sorted({v["vdc"]["name"] for v in vms if v["cluster"] == c["cname"]})
+        chosts = c["host_objs"]
+        cpu_total = sum(h["cores"] * c["mhz"] for h in chosts)
+        mem_total = sum(h["ram_mib"] for h in chosts)
+        cvms = [v for v in on if v["cluster"] == c["cname"]]
+        vb.add("vcdProviderVdc", name=pname, enabled=True, status="READY", vcenter=vc_name,
+               cpu_alloc_mhz=int(cpu_total * 0.6), cpu_limit_mhz=cpu_total, cpu_used_mhz=int(sum(v["cpus"] for v in cvms) * 600),
+               mem_alloc_mib=int(mem_total * 0.7), mem_limit_mib=mem_total, mem_used_mib=sum(v["mem"] for v in cvms),
+               storage_alloc_mib=int(sum(d["cap"] for d in ds_by_cluster[c["cname"]]) * 0.8),
+               storage_limit_mib=int(sum(d["cap"] for d in ds_by_cluster[c["cname"]])),
+               storage_used_mib=int(sum(d["in_use"] for d in ds_by_cluster[c["cname"]])),
+               datastores=len(ds_by_cluster[c["cname"]]), storage_policies=len(sp_names), resource_pools=1, vdcs=len(vdcs_here),
+               network_provider="NSX_T", k8s=False, gpu=False, id=uid())
+        cap = sum(d["cap"] for d in ds_by_cluster[c["cname"]])
+        for k, sp in enumerate(sp_names):
+            vb.add("vcdPvdcStoragePolicy", name=sp, pvdc=pname, enabled=True, total_mib=int(cap * (0.6 if k == 0 else 0.4)),
+                   used_mib=int(cap * (0.32 if k == 0 else 0.18)), allocated_mib=int(cap * (0.5 if k == 0 else 0.3)),
+                   provisioned_mib=int(cap * 0.3), requested_mib=int(cap * 0.28), iops_limiting=False, vcenter=vc_name,
+                   moref=f"vm-storage-policy-{k + 1}")
+        for h in chosts:
+            vb.add("vcdHost", name=h["name"], vcenter=vc_name, version=h["ver"], connection_state="CONNECTED",
+                   maintenance=h.get("maint", False), supported=True, hung=False, busy=False,
+                   vms=sum(1 for v in vms if v["host"] == h["name"]), state=1)
+        for d in ds_by_cluster[c["cname"]]:
+            used = int(d["cap"] * d["used_target"])
+            vb.add("vcdDatastore", name=d["name"], vcenter=vc_name, type="VMFS6" if d["type"] == "VMFS" else d["type"], enabled=True,
+                   capacity_mib=int(d["cap"]), used_mib=used, free_pct=round((d["cap"] - used) * 100 / d["cap"], 1),
+                   provisioned_mib=int(d["prov"]), requested_mib=int(d["prov"] * 0.9), pvdcs=1, ds_cluster=False, moref=d["id"])
+    vb.add("vcdNetworkPool", name="RUH-GENEVE-POOL", type="GENEVE", status="REALIZED", promiscuous=False, backings_total=0,
+           backings_used=0, transport_zone="nsx-overlay-transportzone", network_provider=nsx, description="Overlay for tenant networks")
+    vb.add("vcdExternalNetwork", name="ruh-pgw-internet", backing_type="NSXT_TIER0", backing="T0-RUH-INTERNET", network_provider=nsx,
+           gateway_cidr="203.0.113.1/24", total_ips=0, used_ips=0, ip_spaces=True, status="REALIZED",
+           description="Shared Internet provider gateway")
+    vb.add("vcdExternalNetwork", name="ruh-pgw-nimbus-mpls", backing_type="NSXT_VRF_TIER0", backing="T0-RUH-VRF-NIMBUS",
+           network_provider=nsx, gateway_cidr="100.64.10.1/29", ip_ranges="100.64.10.2-100.64.10.6", total_ips=5, used_ips=1,
+           dedicated_org="nimbus-fintech", dedicated_edge="nimbus-prod-edge", ip_spaces=False, status="REALIZED",
+           description="Nimbus MPLS VRF (dedicated)")
+    fips = {"ACME": 3, "BLUEFIN": 2, "CEDAR": 2, "NIMBUS": 2}
+    vb.add("vcdIpSpace", name="RUH-Internet", type="PUBLIC", internal_scopes="203.0.113.0/24", external_scope="0.0.0.0/0",
+           ip_ranges="203.0.113.10-203.0.113.250", default_fip_quota=5, prefixes="203.0.113.192/28", fip_total=241,
+           fip_allocated=sum(fips.values()), fip_used=sum(fips.values()) - 1, prefixes_total=1, prefixes_allocated=0,
+           route_adv=True, status="REALIZED", description="Public addresses for tenant NAT and load balancers")
+    vb.add("vcdIpSpace", name="RUH-SharedServices", type="SHARED_SERVICES", internal_scopes="10.250.0.0/24",
+           external_scope="10.250.0.0/16", ip_ranges="10.250.0.10-10.250.0.200", default_fip_quota=2, fip_total=191,
+           fip_allocated=0, fip_used=0, route_adv=False, status="REALIZED", description="NTP, DNS, repositories, backup")
+    vb.add("vcdIpSpace", name="nimbus-private", type="PRIVATE", org="nimbus-fintech", internal_scopes="10.200.0.0/16",
+           external_scope="10.0.0.0/8", prefixes="10.200.10.0/24, 10.200.20.0/24, 10.200.30.0/24", prefixes_total=256,
+           prefixes_allocated=3, route_adv=True, status="REALIZED", description="Nimbus addressing advertised to its MPLS")
+    vb.add("vcdIpSpace", name="acme-private", type="PRIVATE", org="acme-logistics", internal_scopes="192.168.0.0/16",
+           external_scope="192.168.0.0/16", prefixes="192.168.10.0/24, 192.168.20.0/24, 192.168.30.0/24", prefixes_total=256,
+           prefixes_allocated=3, route_adv=False, status="REALIZED")
+    vb.add("vcdEdgeCluster", name="RUH-EDGE-CL01", nodes=2, orgs=4, edges=4, avg_cpu_pct=34.5, avg_mem_pct=58.2,
+           deployment_type="ACTIVE_STANDBY", node_type="EDGE_NODE", nsx_manager=nsx, backing_id=uid(), description="Shared tenant edges")
+    vb.add("vcdEdgeCluster", name="RUH-EDGE-CL02", nodes=2, orgs=1, edges=1, avg_cpu_pct=84.1, avg_mem_pct=77.0,
+           deployment_type="ACTIVE_STANDBY", node_type="EDGE_NODE", nsx_manager=nsx, backing_id=uid(), description="Nimbus dedicated edges")
+    vb.add("vcdComputePolicy", name="System Default", type="VdcVmPolicy", sizing_only=False, auto_generated=False,
+           vdcs=sum(len(o["vdcs"]) for o in orgs), description="Default VM policy")
+    for name, cpus, mem in VCD_SIZING:
+        vb.add("vcdComputePolicy", name=name, type="VdcVmPolicy", sizing_only=True, vcpus=cpus, cores_per_socket=min(cpus, 4),
+               memory_mib=mem, cpu_reservation=1.0 if cpus >= 16 else 0.0, mem_reservation=1.0 if cpus >= 16 else 0.0,
+               auto_generated=False, vdcs=sum(len(o["vdcs"]) for o in orgs), description=f"{cpus} vCPU / {mem // 1024} GiB")
+    vb.add("vcdComputePolicy", name="oracle-placement", type="VdcVmPolicy", sizing_only=False,
+           pvdc_policy="RUH-PVDC-01-oracle-hosts", auto_generated=False, vdcs=1, description="Pins Oracle VMs to licensed hosts")
+    for role in ("Organization Administrator", "Catalog Author", "vApp Author", "vApp User", "Console Access Only",
+                 "Defer to Identity Provider"):
+        vb.add("vcdGlobalRole", name=role, read_only=False, publish_all=True, tenants="Published to all",
+               bundle_key=f"ROLE_{role.upper().replace(' ', '_')}", description=f"{role} (predefined)")
+    vb.add("vcdRightsBundle", name="Default Rights Bundle", read_only=False, publish_all=True, tenants="Published to all",
+           bundle_key="BUNDLE_DEFAULT", description="Rights given to all new organizations")
+    vb.add("vcdRightsBundle", name="Advanced Networking", read_only=False, publish_all=False, tenants="cedar-health, nimbus-fintech",
+           bundle_key="BUNDLE_ADV_NET", description="BGP, IPsec, distributed firewall")
+    for alias, days, subj in (("cell01-https", 410, "CN=vcd01.cloud.example"), ("cell02-https", 19, "CN=vcd01.cloud.example"),
+                              ("ruh-nsxmgr", 220, "CN=ruh-nsxmgr.corp.example"), ("legacy-ldap-ca", -12, "CN=Legacy LDAP CA")):
+        vb.add("vcdCertificate", alias=alias, subject=subj, issuer="CN=Corp Issuing CA, O=Example", valid_from=NOW - timedelta(days=700),
+               valid_until=NOW + timedelta(days=days), days_left=days, description="")
+    for name, vendor, pver, lic in (("Customize Portal", "VMware", "6.0.0", "BSD-2"), ("Kubernetes Container Clusters", "VMware", "4.2.3", "BSD-2"),
+                                    ("VMware Cloud Director Availability", "VMware", "4.7.3", "Commercial"),
+                                    ("Data Solutions", "VMware", "1.5.0", "Commercial")):
+        vb.add("vcdPlugin", name=name, vendor=vendor, version=pver, enabled=True, provider_scoped=True, tenant_scoped=name != "Customize Portal",
+               status="ready", license=lic, description=f"{name} UI plug-in")
+    for area, setting, value in (("General", "hostCheckDelayInSeconds", "300"), ("General", "hostCheckTimeoutSeconds", "30"),
+                                 ("General", "allowOverlappingExtNets", "false"), ("General", "consoleProxyExternalAddress", "console.cloud.example:443"),
+                                 ("LDAP", "ldapMode", "NONE"), ("E-mail", "smtpServerSettings.host", "smtp.corp.example"),
+                                 ("E-mail", "smtpServerSettings.port", "25")):
+        vb.add("vcdSettings", area=area, setting=setting, value=value)
+
+    # ---------------- tenants
+    net_name: dict[tuple, str] = {}         # (org code, vCenter port group) -> Org VDC network
+    net_rows: list[dict] = []
+    vdc_edge = {}
+    for o in orgs:
+        plan = VCD_PLAN[o["code"]]
+        code = o["code"].lower()
+        for vdc in o["vdcs"]:
+            suffix = vdc["name"].split("-")[1].lower()
+            edge = plan["routed"].get(vdc["name"])
+            vdc_edge[vdc["name"]] = edge
+            for role, octet in VCD_NETS.items():
+                pg = vdc["segs"][role]
+                grouped = plan.get("group") and edge
+                name = f"{code}-{role}" if grouped else f"{code}-{suffix}-{role}"
+                net_name[(o["code"], pg)] = name
+                if grouped and any(n["name"] == name for n in net_rows):
+                    continue
+                net_rows.append(dict(name=name, org=o["org"], owner=plan["group"] if grouped else vdc["name"],
+                                     type="NAT_ROUTED" if edge else "ISOLATED", connected_to=edge or "",
+                                     connection_type="INTERNAL" if edge else "", subnet=f"{o['space']}.{octet}",
+                                     backing_type="NSXT_FLEXIBLE_SEGMENT", backing=pg, vdc=vdc["name"]))
+        if plan.get("imported"):
+            pg = "dvpg-nimbus-ext-vlan650"
+            net_name[(o["code"], pg)] = "nimbus-ext-vlan650"
+            net_rows.append(dict(name="nimbus-ext-vlan650", org=o["org"], owner="NIMBUS-PROD-OVDC", type="OPAQUE", connected_to="",
+                                 connection_type="", subnet="10.20.65", backing_type="DV_PORTGROUP", backing=pg,
+                                 vdc="NIMBUS-PROD-OVDC"))
+    used_ips: dict[str, int] = {}
+    for v in vms:
+        for pg, ip, _ in v["nets"]:
+            n = net_name.get((v["o"]["code"], pg))
+            if n and ip:
+                used_ips[n] = used_ips.get(n, 0) + 1
+    for n in net_rows:
+        vb.add("vcdOrgNetwork", name=n["name"], org=n["org"], owner=n["owner"], type=n["type"], connected_to=n["connected_to"],
+               connection_type=n["connection_type"], gateway_cidr=f"{n['subnet']}.1/24", ip_ranges=f"{n['subnet']}.10-{n['subnet']}.250",
+               dns="10.20.110.53, 10.20.110.54", dns_suffix=f"{n['org']}.cloud.example", total_ips=241,
+               used_ips=used_ips.get(n["name"], 0), shared=n["owner"].endswith("-dcg"), status="REALIZED",
+               backing_type=n["backing_type"], backing=n["backing"], vlan_tagging=False,
+               description="imported VLAN 650 (colocation)" if n["type"] == "OPAQUE" else "", id=uid())
+
+    for o in orgs:
+        plan = VCD_PLAN[o["code"]]
+        code, org = o["code"].lower(), o["org"]
+        ovms = [v for v in vms if v["o"] is o]
+        # edges and their services
+        for ename, owner, uplinks, ecl in plan["edges"]:
+            ext = f"203.0.113.{plan['ext_ip'] + plan['edges'].index((ename, owner, uplinks, ecl))}"
+            nets = [n for n in net_rows if n["connected_to"] == ename]
+            nat, fw, ipsec = [], [], []
+            nat.append(dict(name=f"{code}-snat-internet", type="SNAT", external_addresses=ext,
+                            internal_addresses="10.200.0.0/16" if code == "nimbus" else f"{o['space']}.0.0/16",
+                            snat_destination="", applied_to=uplinks[-1] if len(uplinks) > 1 else ""))
+            if plan.get("dnat") and owner.endswith("PROD-OVDC"):
+                nat.append(dict(name="web-portal-https", type="DNAT", external_addresses=f"203.0.113.{plan['ext_ip'] + 1}",
+                                internal_addresses=f"{o['space']}.10.10", external_port="443", internal_port="443", application="HTTPS"))
+                nat.append(dict(name="sftp-in", type="DNAT", external_addresses=f"203.0.113.{plan['ext_ip'] + 2}",
+                                internal_addresses=f"{o['space']}.20.15", external_port="22", internal_port="22", application="SSH"))
+            for k, x in enumerate(nat):
+                vb.add("vcdNatRule", edge=ename, org=org, name=x["name"], type=x["type"], enabled=True,
+                       external_addresses=x["external_addresses"], internal_addresses=x["internal_addresses"],
+                       external_port=x.get("external_port", ""), internal_port=x.get("internal_port", ""), application=x.get("application", ""),
+                       snat_destination=x.get("snat_destination", ""), firewall_match="MATCH_INTERNAL_ADDRESS", priority=k,
+                       logging=False, system_rule=False, applied_to=x.get("applied_to", ""))
+            fw.append(("System", "system-allow-bgp", "ALLOW", "IN_OUT", "IPV4", "Any", "Any", "BGP"))
+            fw.append(("User", "allow-outbound", "ALLOW", "OUT", "IPV4", f"{code}-internal-ipset", "Any", "Any"))
+            fw.append(("User", "allow-web-in", "ALLOW", "IN", "IPV4", "Any", f"{code}-web-ipset", "HTTPS, HTTP"))
+            fw.append(("User", "allow-mgmt-ssh", "ALLOW", "IN", "IPV4", f"{code}-admin-ipset", f"{code}-internal-ipset", "SSH"))
+            if plan.get("ipv6"):
+                fw.append(("User", "allow-ipv6-monitoring", "ALLOW", "IN", "IPV6", f"{code}-monitoring-v6", "Any", "ICMP ALL"))
+            if plan.get("custom_app"):
+                fw.append(("User", "pos-api-8443", "ALLOW", "IN", "IPV4", "Any", f"{code}-web-ipset", "bluefin-custom-8443"))
+            if plan.get("vm_group"):
+                fw.append(("User", "db-backup-out", "ALLOW", "OUT", "IPV4", "cedar-db-vms", "RUH-Backup", "RUH-Backup-Agent"))
+            fw.append(("Default", "default_rule", "DROP", "IN_OUT", "IPV4_IPV6", "Any", "Any", "Any"))
+            for k, (cat, name, act, d, proto, src, dst, app) in enumerate(fw, 1):
+                vb.add("vcdFirewallRule", edge=ename, org=org, category=cat, ord=k, name=name, enabled=True, action=act, direction=d,
+                       ip_protocol=proto, sources=src, destinations=dst, applications=app, logging=cat == "User" and k % 2 == 0)
+            if plan.get("ipsec"):
+                ipsec.append(1)
+                vb.add("vcdIpsecVpn", edge=ename, org=org, name=f"{code}-hq", enabled=True, local_endpoint=ext, local_id=ext,
+                       local_networks=f"{o['space']}.0.0/16", remote_endpoint="198.51.100.10", remote_id="198.51.100.10",
+                       remote_networks="10.60.0.0/16, 10.61.0.0/16", authentication="PSK", initiation="INITIATOR",
+                       security_profile="DEFAULT", logging=False, description="Head office")
+                vb.add("vcdStaticRoute", edge=ename, org=org, name="hq-management", network="10.61.0.0/16",
+                       next_hops=f"{o['space']}.20.254 (1)", system_owned=False, description="via the management appliance")
+            lb = plan.get("lb") and owner.endswith("PROD-OVDC")
+            if lb:
+                vb.add("vcdLbVirtualService", edge=ename, org=org, name="web-portal-vs", enabled=True, vip=f"203.0.113.{plan['ext_ip'] + 1}",
+                       ports="443 (SSL)", app_profile="HTTPS", pool="web-portal-pool", se_group="RUH-SEG-SHARED",
+                       certificate="acme-portal-2026", health="UP")
+                vb.add("vcdLbPool", edge=ename, org=org, name="web-portal-pool", enabled=True, algorithm="LEAST_CONNECTIONS",
+                       default_port=443, members=3, enabled_members=3, up_members=3, health="UP")
+            bgp = plan.get("bgp") and len(uplinks) > 1
+            vb.add("vcdEdgeGateway", name=ename, org=org, owner=owner, owner_type="VDC group" if owner.endswith("-dcg") else "Org VDC",
+                   status="REALIZED", uplink=uplinks[0], uplinks=len(uplinks), primary_ip=ext if uplinks[0] == "ruh-pgw-internet" else "100.64.10.2",
+                   gateway_cidr=", ".join("203.0.113.1/24" if u == "ruh-pgw-internet" else "100.64.10.1/29" for u in uplinks),
+                   allocated_ips=3 if plan.get("dnat") else 1, used_ips=3 if plan.get("dnat") else 1, ip_spaces=uplinks[0] == "ruh-pgw-internet",
+                   dedicated=uplinks[0] != "ruh-pgw-internet", distributed_routing=False, edge_cluster=ecl, nsx_manager=nsx, backing_id=uid(),
+                   networks=len(nets), nat_rules=len(nat), fw_rules=len(fw), ipsec_tunnels=len(ipsec), bgp=bool(bgp),
+                   local_as="65010" if bgp else "", bgp_neighbors=2 if bgp else 0, dns_forwarder=code in ("acme", "nimbus"),
+                   dhcp_forwarder=False, load_balancer=bool(lb), id=uid())
+            if bgp:
+                vb.add("vcdStaticRoute", edge=ename, org=org, name="default-internet", network="0.0.0.0/0",
+                       next_hops="203.0.113.1 (1)", system_owned=False, description="Internet exit for SNAT traffic")
+        # firewall groups and application port profiles
+        vb.add("vcdFirewallGroup", name=f"{code}-internal-ipset", type="IP_SET", owner=plan["edges"][0][0], org=org,
+               edge=plan["edges"][0][0], ip_addresses="10.200.0.0/16" if code == "nimbus" else f"{o['space']}.0.0/16", status="REALIZED")
+        vb.add("vcdFirewallGroup", name=f"{code}-web-ipset", type="IP_SET", owner=plan["edges"][0][0], org=org, edge=plan["edges"][0][0],
+               ip_addresses=f"{o['space']}.10.0/24" if code != "nimbus" else "10.200.10.0/24", status="REALIZED")
+        vb.add("vcdFirewallGroup", name=f"{code}-admin-ipset", type="IP_SET", owner=plan["edges"][0][0], org=org, edge=plan["edges"][0][0],
+               ip_addresses="10.60.10.0/24", status="REALIZED")
+        if plan.get("ipv6"):
+            vb.add("vcdFirewallGroup", name=f"{code}-monitoring-v6", type="IP_SET", owner=plan["edges"][0][0], org=org,
+                   edge=plan["edges"][0][0], ip_addresses="2001:db8:10::/64", status="REALIZED", description="IPv6 monitoring probes")
+        if plan.get("vm_group"):
+            vb.add("vcdFirewallGroup", name="cedar-db-vms", type="VM_CRITERIA", owner="cedar-dcg", org=org, members="cedar-db*",
+                   status="REALIZED", description="VMs whose name starts with cedar-db")
+            vb.add("vcdFirewallGroup", name="cedar-web-net", type="STATIC_MEMBERS", owner="cedar-dcg", org=org, members="cedar-web",
+                   status="REALIZED")
+            vb.add("vcdFirewallGroup", name="cedar-app-net", type="STATIC_MEMBERS", owner="cedar-dcg", org=org, members="cedar-app",
+                   status="REALIZED")
+        if plan.get("custom_app"):
+            vb.add("vcdAppPortProfile", name="bluefin-custom-8443", scope="TENANT", org=org, ports="TCP 8443", description="POS API")
+        # VDC group and distributed firewall
+        if plan.get("group"):
+            members = [v["name"] for v in o["vdcs"]]
+            vb.add("vcdVdcGroup", name=plan["group"], org=org, type="LOCAL", status="REALIZED", dfw=bool(plan.get("dfw")), local_egress=False,
+                   universal=False, network_provider="NSX_T", vdcs=", ".join(members), vdc_count=len(members),
+                   description="Production and DR share the same networks")
+            for k, (name, act, src, dst, app, ctx) in enumerate((("web-to-app", "ALLOW", "cedar-web-net", "cedar-app-net", "HTTPS", ""),
+                                                                 ("app-to-db", "ALLOW", "cedar-app-net", "cedar-db-vms", "MySQL", "MYSQL"),
+                                                                 ("block-east-west", "DROP", "Any", "Any", "Any", "")), 1):
+                vb.add("vcdDfwRule", vdc_group=plan["group"], ord=k, name=name, enabled=True, action=act, direction="IN_OUT",
+                       ip_protocol="IPV4", sources=src, destinations=dst, applications=app, context_profiles=ctx, logging=k == 3)
+        # Org VDCs
+        for vdc in o["vdcs"]:
+            vv = by_vdc.get(vdc["name"], [])
+            von = [v for v in vv if v["on"]]
+            model = VCD_MODEL[vdc["model"]]
+            cl, cr, ml, mr, _ = VCD_RP[vdc["model"]]
+            storage = sum(sum(v["disks"]) for v in vv)
+            default_sp = "Gold - FC" if vdc["name"].endswith("PROD-OVDC") else "Silver - FC"
+            limit = int(storage / 0.93) if vdc["name"] == "BLUEFIN-PROD-OVDC" else int(storage * 1.8 + 1_048_576)
+            nets = [n for n in net_rows if n["vdc"] == vdc["name"] or (n["owner"] == plan.get("group") and vdc_edge[vdc["name"]])]
+            vb.add("vcdOrgVdc", name=vdc["name"], org=org, enabled=vdc["name"] not in plan.get("disabled", ()), status="READY",
+                   allocation_model=model, pvdc=vdc_pvdc.get(vdc["name"], "RUH-PVDC-01"), vcenter=vc_name, network_pool="RUH-GENEVE-POOL",
+                   network_provider="NSX_T", cpu_alloc_mhz=max(cl, 0), cpu_limit_mhz=max(cl, 0), cpu_reserved_mhz=cr,
+                   cpu_used_mhz=sum(v["cpus"] for v in von) * 600, cpu_guaranteed_pct={"Pay-As-You-Go": 20.0, "Flex": 25.0}.get(model, round(cr * 100 / cl, 1) if cl > 0 else 0.0),
+                   vcpu_speed_mhz=2000, mem_alloc_mib=max(ml, 0), mem_limit_mib=max(ml, 0), mem_reserved_mib=mr,
+                   mem_used_mib=sum(v["mem"] for v in von), mem_guaranteed_pct={"Pay-As-You-Go": 20.0, "Flex": 50.0}.get(model, round(mr * 100 / ml, 1) if ml > 0 else 0.0),
+                   storage_limit_mib=limit, storage_used_mib=int(storage), thin=True, fast_provisioning=vdc["name"] in plan.get("fast", ()),
+                   elastic=model == "Flex", mem_overhead=True, vm_quota=0, nic_quota=0, network_quota=10, networks=len(nets),
+                   vapps=len({v["vapp"] for v in vv}), vms=len(vv), running_vms=len(von), templates=2 if vdc["name"].endswith("PROD-OVDC") else 0,
+                   media=1 if vdc["name"].endswith("PROD-OVDC") else 0, named_disks=1 if plan.get("named_disk") and vdc["name"].endswith("PROD-OVDC") else 0,
+                   storage_policies=2, default_vm_policy="System Default", vgpu=False, k8s_policies=0, id=vdc["uuid"],
+                   description=f"{plan['display']} {vdc['name'].split('-')[1].title()}")
+            for k, sp in enumerate(sp_names):
+                lim = limit if sp == default_sp else 1_048_576
+                usedsp = int(storage) if sp == default_sp else 0
+                vb.add("vcdVdcStoragePolicy", name=sp, vdc=vdc["name"], org=org, enabled=True, is_default=sp == default_sp,
+                       limit_mib=lim, used_mib=usedsp, used_pct=round(usedsp * 100 / lim, 1), iops_limit=0, iops_allocated=0,
+                       disk_iops=False, vcenter=vc_name, moref=f"vm-storage-policy-{k + 1}")
+            vb.add("vcdVdcComputePolicy", policy="System Default", type="VdcVmPolicy", sizing_only=False, vdc=vdc["name"], org=org, is_default=True)
+            for name, _, _ in VCD_SIZING:
+                vb.add("vcdVdcComputePolicy", policy=name, type="VdcVmPolicy", sizing_only=True, vdc=vdc["name"], org=org, is_default=False)
+            if code == "nimbus" and vdc["name"].endswith("PROD-OVDC"):
+                vb.add("vcdVdcComputePolicy", policy="oracle-placement", type="VdcVmPolicy", sizing_only=False, vdc=vdc["name"], org=org,
+                       is_default=False)
+            # vApps and VMs
+            expired = vdc["name"] in plan.get("expired", ())
+            for vapp, vapp_uuid in vdc["vapps"]:
+                av = [v for v in vv if v["vapp"] == vapp]
+                if not av:
+                    continue
+                vb.add("vcdVApp", name=vapp, org=org, vdc=vdc["name"], status="POWERED_ON" if any(v["on"] for v in av) else "POWERED_OFF",
+                       deployed=any(v["on"] for v in av), vms=len(av), vcpus=sum(v["cpus"] for v in av), memory_mib=sum(v["mem"] for v in av),
+                       storage_mib=int(sum(sum(v["disks"]) for v in av)), owner=f"{code}-admin", created=min(v["created"] for v in av),
+                       expired=expired, maintenance=False, description=f"{vapp} ({vdc['name']})", id=vapp_uuid)
+            for i, v in enumerate(vv):
+                sizing = next((n for n, c_, m in VCD_SIZING if c_ == v["cpus"] and m == v["mem"]), "")
+                first = v["nets"][0]
+                status = {"poweredOn": "POWERED_ON", "poweredOff": "POWERED_OFF", "suspended": "SUSPENDED"}.get(v["power"], "UNKNOWN")
+                vb.add("vcdVM", name=v["base"], org=org, vdc=vdc["name"], vapp=v["vapp"], status=status, deployed=v["on"],
+                       guest_os=v["os"], detected_os=v["os"] if v["on"] else "", vcpus=v["cpus"], cores_per_socket=v["cps"],
+                       memory_mib=v["mem"], disks=len(v["disks"]), disk_mib=int(sum(v["disks"])), nics=len(v["nets"]),
+                       primary_ip=first[1] or "", network=net_name.get((o["code"], first[0]), ""), storage_policy=default_sp,
+                       sizing_policy=sizing, placement_policy="oracle-placement" if code == "nimbus" and v["role"] == "db" and v["vdc"]["name"].endswith("PROD-OVDC") else "",
+                       compliant=not (code == "bluefin" and i == 2), vgpu_policy=False, hw_version=v["hw"],
+                       tools_version=0 if v["tools"] == "toolsNotInstalled" else 12448 if v["tools"] == "toolsOk" else 11365,
+                       firmware=v["firmware"], tpm=False, encrypted=False, host=v["host"], datastore=v["ds"], vcenter=vc_name,
+                       vc_name=v["name"], moref=v["vm_id"], created=v["created"], expired=expired, description="", id=uid())
+                for k, (pg, ip, adapter) in enumerate(v["nets"]):
+                    vb.add("vcdVMNic", vm=v["base"], org=org, vdc=vdc["name"], vapp=v["vapp"], nic=k, is_primary=k == 0, connected=v["on"],
+                           network=net_name.get((o["code"], pg), pg), adapter_type=adapter.upper(), ip_mode="POOL" if ip else "NONE",
+                           ip=ip or "", external_ip="", mac="00:50:56:" + ":".join(f"{r.randrange(256):02x}" for _ in range(3)))
+                for k, size in enumerate(v["disks"]):
+                    vb.add("vcdVMDisk", vm=v["base"], org=org, vdc=vdc["name"], vapp=v["vapp"], disk=str(2000 + k), size_mib=int(size),
+                           controller="VMware Paravirtual" if v["os"].startswith(("Red", "Ubuntu", "SUSE")) else "LSI Logic SAS",
+                           bus=0, unit=k, thin=v["thin"][k], storage_policy=default_sp, iops=0, shareable=False, encrypted=False)
+        # catalogs, templates, media, named disks
+        prod = next(x["name"] for x in o["vdcs"] if x["name"].endswith("PROD-OVDC"))
+        vb.add("vcdCatalog", name=f"{code}-catalog", org=org, owner=f"{code}-admin", published=False, shared=False, templates=2, media=1,
+               local=True, created=NOW - timedelta(days=500))
+        for t, gm in ((f"{code}-ubuntu-24.04", True), (f"{code}-win2022-std", False)):
+            vb.add("vcdVAppTemplate", name=t, org=org, catalog=f"{code}-catalog", vdc=prod, status="RESOLVED", storage_policy="Gold - FC",
+                   owner=f"{code}-admin", gold_master=gm, published=False, expired=False, created=NOW - timedelta(days=300),
+                   updated=NOW - timedelta(days=40))
+        vb.add("vcdMedia", name="ubuntu-24.04-live-server-amd64.iso", org=org, catalog=f"{code}-catalog", vdc=prod, size_mib=2_701,
+               status="RESOLVED", storage_policy="Silver - FC", owner=f"{code}-admin", media_type="iso", created=NOW - timedelta(days=200))
+        if plan.get("named_disk"):
+            dbvm = next((v for v in ovms if v["role"] == "db"), ovms[0] if ovms else None)
+            vb.add("vcdNamedDisk", name="nimbus-shared-ledger", org=org, vdc=prod, size_mib=524_288, storage_policy="Gold - FC",
+                   bus_type="Paravirtual (SCSI)", attached=dbvm is not None, attached_vms=1 if dbvm else 0, shareable=False,
+                   sharing_type="None", encrypted=False, datastore=dbvm["ds"] if dbvm else "", owner="nimbus-admin", status="RESOLVED",
+                   description="Independent disk for the ledger database")
+        # identity
+        idp = plan["idp"]
+        people = ["admin", "ops1", "ops2", "dev1"]
+        for k, u in enumerate(people):
+            utype = "INTEGRATED" if (idp == "INTEGRATED" or u == "admin") else idp
+            vb.add("vcdUser", org=org, username=f"{code}-{u}", full_name=f"{plan['display']} {u}", enabled=True, provider_type=utype,
+                   roles="Organization Administrator" if u == "admin" else "vApp Author", role_from_group=utype != "INTEGRATED" and k > 1,
+                   locked=False, stranded=False, deployed_vm_quota=0, stored_vm_quota=0)
+        if idp != "INTEGRATED":
+            vb.add("vcdGroup", name=f"{code.upper()}-CloudAdmins", org=org, role="Organization Administrator", provider_type=idp, read_only=False)
+        for role in ("Organization Administrator", "vApp Author", "vApp User", "Console Access Only"):
+            vb.add("vcdRole", org=org, name=role, read_only=False, bundle_key=f"ROLE_{role.upper().replace(' ', '_')}")
+        if code == "nimbus":
+            vb.add("vcdRole", org=org, name="Network Operator", read_only=False, description="Edge gateway services only")
+        nvapps = len({(v["vdc"]["name"], v["vapp"]) for v in ovms})
+        vb.add("vcdOrg", name=org, display_name=plan["display"], enabled=True, vdcs=len(o["vdcs"]), catalogs=1, vapps=nvapps,
+               running_vms=sum(1 for v in ovms if v["on"]), users=len(people), named_disks=1 if plan.get("named_disk") else 0,
+               can_manage_orgs=False, can_publish=False, managed_by="System", classic_tenant=True, deployed_vm_quota=0,
+               stored_vm_quota=0, can_publish_catalogs=False, can_publish_externally=False, can_subscribe=True,
+               runtime_lease_s=604_800 if code == "acme" else 0, storage_lease_s=2_592_000 if code == "acme" else 0,
+               poweroff_at_lease=code == "acme", delete_at_lease=False, template_lease_s=0,
+               ldap_mode="CUSTOM" if idp == "LDAP" else "NONE", lockout=True, invalid_logins=5, description=plan["display"], id=o["uuid"])
+        for area, setting, value in (("General", "deployedVMQuota", "0"), ("General", "canPublishCatalogs", "false"),
+                                     ("vApp lease", "deploymentLeaseSeconds", "604800" if code == "acme" else "0"),
+                                     ("Password policy", "accountLockoutEnabled", "true")):
+            vb.add("vcdOrgSettings", org=org, area=area, setting=setting, value=value)
+    # provider catalog and System users
+    vb.add("vcdCatalog", name="ruh-public-catalog", org="System", owner="administrator", published=True, shared=True, templates=4, media=2,
+           local=True, created=NOW - timedelta(days=900))
+    for u, role in (("administrator", "System Administrator"), ("veat-ro", "Read-Only Provider")):
+        vb.add("vcdUser", org="System", username=u, full_name=u, enabled=True, provider_type="INTEGRATED", roles=role,
+               role_from_group=False, locked=False, stranded=False)
+    vb.add("vcdRole", org="System", name="Read-Only Provider", read_only=False, description="VEAT Collector account")
+
+    # health: what the collector reports for the planted problems
+    for alias, msg in (("cell02-https", "expires in 19 day(s)"), ("legacy-ldap-ca", "expired 12 day(s) ago")):
+        vb.add("vcdHealth", name=alias, kind="Certificate", message=msg)
+    vb.add("vcdHealth", name="BLUEFIN-PROD-OVDC / Gold - FC", kind="Storage policy", org="bluefin-retail", message="93.0% of the limit used")
+    vb.add("vcdHealth", name="NIMBUS-TEST-OVDC", kind="Org VDC", org="nimbus-fintech", message="org VDC is disabled")
+    for v in vms:
+        if v["vdc"]["name"] in VCD_PLAN["NIMBUS"]["expired"]:
+            vb.add("vcdHealth", name=v["base"], kind="VM", org=v["o"]["org"], message="lease expired")
+    bf = [v for v in vms if v["o"]["code"] == "BLUEFIN"]
+    if len(bf) > 2:
+        vb.add("vcdHealth", name=bf[2]["base"], kind="VM", org="bluefin-retail", message="not compliant with its VM policy")
+    for v in {(x["vdc"]["name"], x["vapp"]) for x in vms if x["vdc"]["name"] in VCD_PLAN["NIMBUS"]["expired"]}:
+        vb.add("vcdHealth", name=v[1], kind="vApp", org="nimbus-fintech", message="lease expired")
+    vb.add("vcdSite", site="RUH Cloud", version=ver, api_version="39.1", cells=2, vcenters=1, nsx_managers=1, pvdcs=len(pvdcs),
+           orgs=len(orgs), vdcs=sum(len(o["vdcs"]) for o in orgs), edges=sum(len(VCD_PLAN[o["code"]]["edges"]) for o in orgs),
+           networks=len(net_rows), vapps=vb.n.get("vcdVApp", 0), vms=len(vms), vms_on=len(on), collected_as="veat-ro@System")
+    vb.add("vcdMetaData", server="vcd01.cloud.example", version=ver, api_version="39.1", collector_version="1.8.0",
+           created=NOW + timedelta(minutes=7), time_zone="Asia/Riyadh", anonymized=False)
+    vb.close()
+    return {"orgs": len(orgs), "vms": len(vms), "networks": len(net_rows)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("output")
@@ -1277,8 +1740,9 @@ def main() -> None:
     ap.add_argument("--prefix", default="", help="cluster name prefix, to simulate a second vCenter")
     ap.add_argument("--collector", action="store_true", help="write it as VEAT Collector does, with Supervisor sheets")
     ap.add_argument("--vpc", action="store_true", help="VEAT Collector export of a vCenter 9.0 with NSX VPC networking")
+    ap.add_argument("--vcd", metavar="PATH", help="also write the VEAT Collector Cloud Director workbook of the VCD tenants")
     args = ap.parse_args()
-    print(build(args.output, args.vms, args.seed, args.vcenter, args.prefix, args.collector, args.vpc))
+    print(build(args.output, args.vms, args.seed, args.vcenter, args.prefix, args.collector, args.vpc, args.vcd))
 
 
 if __name__ == "__main__":

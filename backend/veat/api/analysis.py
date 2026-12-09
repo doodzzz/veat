@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response, StreamingResponse
 
 from .. import auth, store
-from ..analysis import bundle, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd
+from ..analysis import bundle, clouddir, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd
 from ..analysis import settings as settings_mod
 from .common import Json, get_project, reader
 
@@ -179,6 +179,25 @@ def supervisors(pid: str) -> Json:
     return Json(supervisor.overview(cur, s["vcf_release"]))
 
 
+@router.get("/cloud-director")
+def cloud_director(pid: str) -> Json:
+    """VMware Cloud Director from VEAT Collector Cloud Director exports: provider, organizations, migration checks."""
+    cur, _ = reader(pid)
+    if not clouddir.present(cur):
+        raise HTTPException(404, "No Cloud Director export in this project.")
+    return Json(clouddir.overview(cur))
+
+
+@router.get("/cloud-director/org")
+def cloud_director_org(pid: str, source: int = Query(ge=1), name: str = Query(min_length=1, max_length=512)) -> Json:
+    """One organization: its objects, tenant topology, VCF Automation counterpart and migration checks."""
+    cur, s = reader(pid)
+    detail = clouddir.org_detail(cur, s, source, name)
+    if detail is None:
+        raise HTTPException(404, "Organization not found.")
+    return Json(detail)
+
+
 @router.get("/vcd")
 def vcd_overview(pid: str) -> Json:
     cur, s = reader(pid)
@@ -274,7 +293,7 @@ def _grid_args(entity: str, track: str | None) -> tuple[str, list] | None:
 @router.get("/inventory")
 def inventory_types(pid: str) -> Json:
     stats = get_project(pid)["stats"]
-    return Json(grid.describe(gpus=bool(stats.get("gpus") or stats.get("vm_gpus"))))
+    return Json(grid.describe(gpus=bool(stats.get("gpus") or stats.get("vm_gpus")), vcd=bool(stats.get("vcd_sites"))))
 
 
 @router.get("/grid/{entity}")

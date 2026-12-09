@@ -803,6 +803,57 @@ def _vcd(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
               num(x["vms"])] for x in v["vdcs"][:11]], size=10.5, row_h=0.36)
 
 
+def _cloud(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
+    """Cloud Director from its VEAT Collector export, then each organization's VCF Automation counterpart."""
+    cd = d.get("cloud")
+    if not cd or not cd.get("orgs"):
+        return
+    t, site, orgs = cd["totals"], (cd["sites"] or [{}])[0], cd["orgs"]
+    sl = c.slide(f"{plural(t['orgs'], 'Cloud Director organization')} run {num(t['vms'])} VMs on Cloud Director {site.get('version') or '?'}",
+                 "Current state · VMware Cloud Director",
+                 notes="From the VEAT Collector Cloud Director export (provider account, read only). Tenant VMs are matched to the vCenter "
+                       "exports by MoRef, else by their name in vCenter.")
+    cards = [(num(t["orgs"]), "Organizations", f"{plural(t['vdcs'], 'Org VDC')} on {plural(t['pvdcs'], 'Provider VDC')}", None),
+             (num(t["vms"]), "Tenant VMs", f"{num(t['vms_on'])} powered on · {num(t['vapps'])} vApps", None),
+             (num(t["edges"]), "Edge gateways", f"{plural(t['networks'], 'Org VDC network')} · {plural(t['provider_gateways'], 'provider gateway')}", None),
+             (site.get("version") or "?", "Cloud Director", f"{plural(len(cd['cells']), 'cell')} · API {site.get('api_version') or '?'}",
+              "crit" if any(x["rule_id"] == "VCFA-VCD-VERSION" for x in cd["checks"]) else "good")]
+    for i, (v, cap_, foot, t_) in enumerate(cards):
+        c.stat(sl, LEFT, TOP + i * 1.32, 3.3, 1.2, v, cap_, foot, t_)
+    c.text(sl, 4.2, TOP, W - RIGHT - 4.2, 0.3, ["Organizations"], size=13, bold=True, color=INK)
+    c.table(sl, 4.2, TOP + 0.4, [("Organization", 2.3, "l"), ("Org VDCs", 0.95, "r"), ("vApps", 0.8, "r"), ("VMs", 0.8, "r"),
+                                  ("Edges", 0.75, "r"), ("Networks", 1.6, "l"), ("Identity", 1.33, "l")],
+            [[clip(o["name"], 26), num(o["vdcs"]), num(o["vapps"]), num(o["vms"]), num(o["edges"]),
+              clip(f"{o['networks']} ({o['isolated_nets']} iso, {o['imported_nets']} imp)", 20),
+              clip(", ".join("local" if x == "INTEGRATED" else x.lower() for x in o["idps"]), 16)] for o in orgs[:11]], size=10.5, row_h=0.38)
+
+    tg = {(x["source_id"], x["org"]["name"]): x for x in d.get("cloud_targets") or []}
+    blocked = sum(1 for o in orgs if o["verdict"] == "blocked")
+    title = (f"{plural(len(orgs), 'organization')} map to VCF Automation"
+             + (f"; {blocked} blocked today" if blocked else " with no blocker"))
+    sl = c.slide(title, "Target · VCF Automation 9.1",
+                 notes="Mapping as the VCF Automation Migration Tool documents it: organization to organization, Provider VDC to region, Org VDC "
+                       "to region quota, vApp to vSphere Namespace, VM to VM Service VM, edge gateway to transit gateway, the Org VDC's network "
+                       "boundary to an NSX VPC. The transit gateway model and the connectivity design are suggestions from the tenant's edge services.")
+    prov = [x for x in cd["checks"] if x["readiness"] == "blocker"]
+    y = TOP
+    if prov:
+        c.text(sl, LEFT, y, W - LEFT - RIGHT, 0.5, [clip(" ".join(x["detail"] for x in prov), 220)], size=12, color=TONE["crit"], bold=True)
+        y += 0.55
+    conn = {"baseline": "Default Outbound NAT", "public": "Public subnets"}
+    rows_ = []
+    for o in orgs[:12]:
+        v = (tg.get((o["source_id"], o["name"])) or {}).get("vcfa") or {}
+        dz = v.get("design") or {}
+        gaps = ", ".join(g["title"] for g in (v.get("gaps") or []) if g["id"] != "vapps")
+        rows_.append([clip(o["name"], 22), {"text": label(o["verdict"]), "tone": tone(o["verdict"])},
+                      f"{len(v.get('namespaces') or [])} / {len(v.get('vpcs') or [])} / {len(v.get('transit_gateways') or [])}",
+                      clip(f"{dz.get('tgw', '?')}, {dz.get('provider_gateway', '?')}", 22),
+                      conn.get(dz.get("connectivity"), f"Design {dz.get('connectivity')}") if dz else "–", clip(gaps or "–", 110)])
+    c.table(sl, LEFT, y, [("Organization", 2.0, "l"), ("Migration", 1.25, "l"), ("NS / VPC / TGW", 1.35, "c"), ("Transit gateway", 1.85, "l"),
+                          ("Connectivity", 1.65, "l"), ("Gaps to plan", 4.03, "l")], rows_, size=10, row_h=0.5)
+
+
 def _supervisors(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
     sv = d.get("supervisors") or {}
     if not sv.get("present") or not sv.get("supervisors"):
@@ -1030,6 +1081,7 @@ def build(d: dict[str, Any]) -> bytes:
     _capacity(c, d, f)
     _compat(c, d, f)
     _vcd(c, d, f)
+    _cloud(c, d, f)
     _supervisors(c, d, f)
     _readiness(c, d, f)
     _converge(c, d, f)

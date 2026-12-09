@@ -2126,3 +2126,101 @@ button.link {
 .about-title .ver { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 6px; }
 .about-credit { margin: 8px 0 6px; font-size: 15px; }
 .about .small { font-size: 13px; margin: 0; }
+
+/* ---- tiered diagrams (Cloud Director tenant topology, VCF Automation target) ----------------- */
+
+.tg-wrap {
+  overflow: auto;
+  max-height: 78vh;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 12px 14px 16px;
+}
+.tg { position: relative; }
+.tg-col {
+  position: absolute;
+  top: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+}
+.tg-links { position: absolute; left: 0; top: 0; pointer-events: none; }
+.tg-links path { fill: none; stroke: var(--line-2); stroke-width: 1.4; }
+.tg-links path.hl { stroke: var(--accent); stroke-width: 2.2; }
+.tg-links path.fade { opacity: 0.25; }
+.tg-node {
+  position: absolute;
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--neutral);
+  border-radius: var(--radius);
+  padding: 6px 8px 5px 9px;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  transition: opacity 0.12s;
+}
+.tg-node:hover, .tg-node:focus-visible { border-color: var(--accent); outline: none; }
+.tg-node.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-wash), var(--shadow); }
+.tg-node.fade { opacity: 0.38; }
+.tg-node .tg-l { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+.tg-node .tg-l b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tg-node .tg-l .ic { flex: none; color: var(--ink-2); }
+.tg-node .tg-s { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.tg-node .tg-b { display: flex; gap: 4px; margin-top: 4px; overflow: hidden; white-space: nowrap; }
+.tg-node .tg-b span {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.tg-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 9px;
+  padding: 0 5px;
+  height: 18px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tg-x:hover { border-color: var(--accent); color: var(--accent-strong); }
+/* the tier a box belongs to, shown on its left edge */
+.tg-node.k-provider_gateway, .tg-node.k-external_connection { border-left-color: #6a5acd; }
+.tg-node.k-edge, .tg-node.k-transit_gateway { border-left-color: var(--accent); }
+.tg-node.k-vdc, .tg-node.k-vdc_group, .tg-node.k-vpc { border-left-color: #00897b; }
+.tg-node.k-net_routed, .tg-node.k-subnet { border-left-color: var(--good); }
+.tg-node.k-net_isolated { border-left-color: var(--neutral); }
+.tg-node.k-net_imported, .tg-node.k-net_direct { border-left-color: var(--serious); }
+.tg-node.k-vapp, .tg-node.k-namespace { border-left-color: #8e6bbf; }
+.tg-node.k-vm { border-left-color: var(--line-2); }
+.tg-node.t-warn { background: var(--warn-wash); }
+.tg-node.t-crit { background: var(--crit-wash); }
+.tg-node.t-good .tg-l .ic { color: var(--good); }
+.tg-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.tg-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.tg-legend i { display: inline-block; width: 4px; height: 14px; border-radius: 2px; background: var(--neutral); }
+.tg-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.how-tool { color: var(--good); }
+.tg-legend i.k-pgw { background: #6a5acd; }
+.tg-legend i.k-edge, .tg-legend i.k-tgw { background: var(--accent); }
+.tg-legend i.k-vdc, .tg-legend i.k-vpc { background: #00897b; }
+.tg-legend i.k-routed, .tg-legend i.k-subnet { background: var(--good); }
+.tg-legend i.k-iso { background: var(--neutral); }
+.tg-legend i.k-imp { background: var(--serious); }
+.tg-legend i.k-vapp, .tg-legend i.k-ns { background: #8e6bbf; }
+table.t td.w-sm { max-width: 220px; min-width: 140px; }
+table.t td.w-lg { min-width: 340px; }

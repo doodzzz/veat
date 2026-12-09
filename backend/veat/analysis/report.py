@@ -10,7 +10,7 @@ from typing import Any
 import duckdb
 import xlsxwriter
 
-from . import memtier, mgmt, network, queries, refdata, roles, supervisor, vcd
+from . import clouddir, memtier, mgmt, network, queries, refdata, roles, supervisor, vcd
 
 _SEV_COLORS = {"critical": "#D03B3B", "high": "#EC835A", "medium": "#FAB219", "low": "#86B6EF", "info": "#C3C2B7",
                "blocker": "#D03B3B", "blocked": "#D03B3B", "remediate": "#EC835A", "review": "#FAB219", "ready": "#0CA30C",
@@ -220,7 +220,37 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                _pick(net["conflicts"], ["severity", "title", "object", "detail", "datacenter", "cluster", "vlans", "port_groups"]),
                [10, 40, 36, 100, 16, 22, 12, 40])
 
-    if settings.get("vcd_enabled"):
+    if clouddir.present(cur):
+        cd = clouddir.overview(cur)
+        tg = {(t["source_id"], t["org"]["name"]): t for t in clouddir.targets(cur, settings)}
+        design = lambda o, k: ((tg.get((o["source_id"], o["name"])) or {}).get("vcfa") or {}).get("design", {}).get(k)  # noqa: E731
+        book.table("Cloud Director orgs", ["Organization", "Display name", "Org VDCs", "vApps", "VMs", "VMs on", "vCPU on", "Memory on GiB",
+                                           "Edge gateways", "Networks", "Isolated", "Imported", "Identity", "VCF Automation migration",
+                                           "Blockers", "Remediate", "Review", "External connection", "Transit gateway", "Connectivity",
+                                           "vSphere Namespaces"],
+                   ([o["name"], o["display_name"], o["vdcs"], o["vapps"], o["vms"], o["vms_on"], o["vcpu_on"], round(o["mem_on_mib"] / 1024),
+                     o["edges"], o["networks"], o["isolated_nets"], o["imported_nets"], ", ".join(o["idps"]), o["verdict"],
+                     o["blockers"], o["remediations"], o["reviews"], design(o, "provider_gateway"), design(o, "tgw"), design(o, "connectivity"),
+                     len(((tg.get((o["source_id"], o["name"])) or {}).get("vcfa") or {}).get("namespaces", []))] for o in cd["orgs"]),
+                   [24, 22, 9, 8, 7, 8, 8, 12, 12, 9, 8, 8, 18, 22, 9, 10, 8, 18, 14, 14, 12])
+        book.table("VCF Automation mapping", ["Organization", "Cloud Director", "Count", "In this organization", "VCF Automation 9.1", "Becomes",
+                                              "How", "Note"],
+                   ([t["org"]["name"], m["vcd"], m["count"], m["examples"], m["vcfa"], m["target"], m["how_label"], m["note"]]
+                    for t in tg.values() for m in t["vcfa"]["mapping"]),
+                   [22, 30, 7, 44, 34, 40, 14, 90])
+        book.table("VCF Automation gaps", ["Organization", "Gap", "Count", "Impact", "Workaround"],
+                   ([t["org"]["name"], g["title"], g["count"], g["impact"], g["workaround"]] for t in tg.values() for g in t["vcfa"]["gaps"]),
+                   [22, 36, 7, 60, 80])
+        book.table("VCFA migration checks", ["Impact", "Check", "Organization", "Object", "Detail", "What to do", "Reference"],
+                   ([c["readiness"], c["title"], c["org"] or "provider-wide", c["object"], c["detail"], c["recommendation"],
+                     c["reference"]] for c in cd["org_checks"]),
+                   [11, 50, 22, 30, 80, 70, 40])
+        book.table("Cloud Director VMs", ["Organization", "Org VDC", "vApp", "VM", "Status", "vCPU", "Memory MiB", "Disk MiB", "IP", "Network",
+                                          "Guest OS", "VM in vCenter", "Cluster", "Host", "vCenter match"],
+                   cur.execute("""SELECT org, vdc, vapp, name, status, vcpus, memory_mib, disk_mib, primary_ip, network, guest_os, vc_vm,
+                                         vc_cluster, vc_host, vc_match FROM cd_vm_x ORDER BY org, vdc, vapp, name""").fetchall(),
+                   [22, 24, 18, 28, 13, 6, 11, 11, 16, 22, 34, 30, 18, 30, 12])
+    elif settings.get("vcd_enabled"):
         v = vcd.overview(cur, settings)
         book.table("VCD tenants", ["Tenant", "Organisations", "Org VDCs", "vApps", "VMs", "VMs on", "vCPU on", "vRAM on GB", "Used GB",
                                    "Networks", "IP addresses", "Clusters", "VMs on blocked clusters", "vCenter"],

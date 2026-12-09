@@ -34,6 +34,7 @@ class Column:
     name: str
     type: str
     aliases: tuple[str, ...]
+    label: str = ""             # the header as written (first alternative), for display
 
     @property
     def sql_type(self) -> str:
@@ -61,6 +62,8 @@ class Tab:
     required: bool = False
     # Written only by VEAT Collector (Supervisors, VPCs, GPUs): an RVTools export never has it, so its absence is normal.
     collector_only: bool = False
+    # "vcenter" (RVTools / VEAT Collector vCenter workbook) or "vcd" (VEAT Collector Cloud Director workbook, 1.8+).
+    kind: str = "vcenter"
 
     @property
     def ddl(self) -> str:
@@ -68,12 +71,12 @@ class Tab:
         return f'CREATE TABLE IF NOT EXISTS "{self.table}" (source_id INTEGER, {cols})'
 
 
-def _tab(sheet: str, table: str, spec: str, required: bool = False, collector_only: bool = False) -> Tab:
+def _tab(sheet: str, table: str, spec: str, required: bool = False, collector_only: bool = False, kind: str = "vcenter") -> Tab:
     cols = []
     for line in filter(str.strip, spec.splitlines()):
         name, typ, headers = (p.strip() for p in line.split(";", 2))
-        cols.append(Column(name, typ, tuple(norm(h) for h in headers.split("|"))))
-    return Tab(sheet, table, tuple(cols), required, collector_only)
+        cols.append(Column(name, typ, tuple(norm(h) for h in headers.split("|")), headers.split("|")[0].strip()))
+    return Tab(sheet, table, tuple(cols), required, collector_only, kind)
 
 
 def _wcp(sheet: str, table: str, spec: str) -> Tab:
@@ -813,6 +816,738 @@ available_ranges; s; Available ranges
 vpc_profiles; s; VPC connectivity profiles
 """),
 )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# VMware Cloud Director, as VEAT Collector 1.8+ writes it (`collect --source vcd`): a separate workbook
+# `VEAT-Collector_vcd_export_<stamp>.xlsx` whose sheets all start with "vcd" and end with `VCD Server`.
+# Tables are named cd_* (``vcd_vm`` is the tenant view VEAT infers from vCenter names).
+
+def _vcd(sheet: str, table: str, spec: str, required: bool = False) -> Tab:
+    return _tab(sheet, table, spec + "\nvcd_server; s; VCD Server", required=required, collector_only=True, kind="vcd")
+
+
+_ROLE = """
+name; s; Name
+read_only; b; Read only
+publish_all; b; Published to all
+tenants; s; Tenants
+bundle_key; s; Bundle key
+description; s; Description
+"""
+
+VCD_TABS: tuple[Tab, ...] = (
+    _vcd("vcdSite", "cd_site", """
+site; s; Site
+version; s; Cloud Director version
+api_version; s; API version
+cells; i; Cells
+vcenters; i; vCenters
+nsx_managers; i; NSX Managers
+pvdcs; i; Provider VDCs
+orgs; i; Organizations
+vdcs; i; Org VDCs
+edges; i; Edge gateways
+networks; i; Org VDC networks
+vapps; i; vApps
+vms; i; VMs
+vms_on; i; Powered-on VMs
+collected_as; s; Collected as
+""", required=True),
+    _vcd("vcdCell", "cd_cell", """
+name; s; Name
+primary_ip; s; Primary IP
+active; b; Active
+version; s; Version
+build_date; t; Build date
+"""),
+    _vcd("vcdVCenter", "cd_vcenter", """
+name; s; Name
+url; s; URL
+version; s; Version
+enabled; b; Enabled
+status; s; Status
+listener_state; s; Listener state
+cluster_health; s; Cluster health
+supported; b; Supported
+busy; b; Busy
+tenant_scoped; b; Tenant scoped
+provider_scoped; b; Provider scoped
+clusters; i; Clusters
+vms; i; VMs
+vms_on; i; Powered-on VMs
+cpu_total_mhz; i; CPU total MHz
+cpu_reserved_mhz; i; CPU reserved MHz
+mem_total_mib; i; Memory total MiB
+mem_reserved_mib; i; Memory reserved MiB
+disk_mib; i; Disk MiB
+disk_free_mib; i; Disk free MiB
+disk_uncommitted_mib; i; Disk uncommitted MiB
+nsxv_manager; s; NSX-V Manager
+proxy; b; Proxy
+uuid; s; UUID
+"""),
+    _vcd("vcdNsxManager", "cd_nsx", """
+name; s; Name
+url; s; URL
+deployment_type; s; Deployment type
+provider_scope; s; Network provider scope
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdProviderVdc", "cd_pvdc", """
+name; s; Name
+enabled; b; Enabled
+status; s; Status
+vcenter; s; vCenter
+cpu_alloc_mhz; i; CPU allocation MHz
+cpu_limit_mhz; i; CPU limit MHz
+cpu_used_mhz; i; CPU used MHz
+mem_alloc_mib; i; Memory allocation MiB
+mem_limit_mib; i; Memory limit MiB
+mem_used_mib; i; Memory used MiB
+storage_alloc_mib; i; Storage allocation MiB
+storage_limit_mib; i; Storage limit MiB
+storage_used_mib; i; Storage used MiB
+datastores; i; Datastores
+storage_policies; i; Storage policies
+resource_pools; i; Resource pools
+vdcs; i; Org VDCs
+network_provider; s; Network provider
+compute_scope; s; Compute provider scope
+k8s; b; Kubernetes enabled
+gpu; b; GPU enabled
+id; s; Id
+"""),
+    _vcd("vcdPvdcStoragePolicy", "cd_pvdc_sp", """
+name; s; Name
+pvdc; s; Provider VDC
+enabled; b; Enabled
+total_mib; i; Total MiB
+used_mib; i; Used MiB
+allocated_mib; i; Allocated MiB
+provisioned_mib; i; Provisioned MiB
+requested_mib; i; Requested MiB
+iops_limiting; b; IOPS limiting
+iops_capacity; i; IOPS capacity
+iops_allocated; i; IOPS allocated
+vcenter; s; vCenter
+moref; s; Storage policy MoRef
+"""),
+    _vcd("vcdHost", "cd_host", """
+name; s; Name
+vcenter; s; vCenter
+version; s; Version
+connection_state; s; Connection state
+maintenance; b; Maintenance mode
+supported; b; Supported
+hung; b; Hung
+busy; b; Busy
+vms; i; VMs
+state; i; State
+"""),
+    _vcd("vcdDatastore", "cd_ds", """
+name; s; Name
+vcenter; s; vCenter
+type; s; Type
+enabled; b; Enabled
+capacity_mib; i; Capacity MiB
+used_mib; i; Used MiB
+free_pct; f; Free %
+provisioned_mib; i; Provisioned MiB
+requested_mib; i; Requested MiB
+pvdcs; i; Provider VDCs
+ds_cluster; b; Datastore cluster
+iops_capacity; i; IOPS capacity
+iops_allocated; i; IOPS allocated
+moref; s; MoRef
+"""),
+    _vcd("vcdNetworkPool", "cd_netpool", """
+name; s; Name
+type; s; Type
+status; s; Status
+promiscuous; b; Promiscuous mode
+backings_total; i; Backings total
+backings_used; i; Backings used
+transport_zone; s; Transport zone
+network_provider; s; Network provider
+description; s; Description
+"""),
+    _vcd("vcdExternalNetwork", "cd_extnet", """
+name; s; Name
+backing_type; s; Backing type
+backing; s; Backing
+network_provider; s; Network provider
+gateway_cidr; s; Gateway CIDR
+ip_ranges; s; IP ranges
+dns; s; DNS
+total_ips; i; Total IPs
+used_ips; i; Used IPs
+dedicated_org; s; Dedicated organization
+dedicated_edge; s; Dedicated edge gateway
+ip_spaces; b; Using IP Spaces
+status; s; Status
+description; s; Description
+"""),
+    _vcd("vcdIpSpace", "cd_ipspace", """
+name; s; Name
+type; s; Type
+org; s; Organization
+internal_scopes; s; Internal scopes
+external_scope; s; External scope
+ip_ranges; s; IP ranges
+default_fip_quota; i; Default floating IP quota
+prefixes; s; Prefixes
+fip_total; i; Floating IPs total
+fip_allocated; i; Floating IPs allocated
+fip_used; i; Floating IPs used
+prefixes_total; i; Prefixes total
+prefixes_allocated; i; Prefixes allocated
+route_adv; b; Route advertisement
+status; s; Status
+description; s; Description
+"""),
+    _vcd("vcdEdgeCluster", "cd_edge_cluster", """
+name; s; Name
+nodes; i; Nodes
+orgs; i; Organizations
+edges; i; Edge gateways
+avg_cpu_pct; f; Average CPU %
+avg_mem_pct; f; Average memory %
+deployment_type; s; Deployment type
+node_type; s; Node type
+nsx_manager; s; NSX Manager
+backing_id; s; Backing id
+description; s; Description
+"""),
+    _vcd("vcdComputePolicy", "cd_cpolicy", """
+name; s; Name
+type; s; Type
+sizing_only; b; Sizing only
+vcpus; i; vCPUs
+cores_per_socket; i; Cores per socket
+cpu_speed_mhz; i; CPU speed MHz
+memory_mib; i; Memory MiB
+cpu_reservation; f; CPU reservation
+mem_reservation; f; Memory reservation
+cpu_limit_mhz; i; CPU limit MHz
+mem_limit_mib; i; Memory limit MiB
+cpu_shares; i; CPU shares
+mem_shares; i; Memory shares
+vgpu; b; vGPU
+vgpu_profiles; s; vGPU profiles
+pvdc_policy; s; Provider VDC policy
+auto_generated; b; Auto-generated
+vdcs; i; Org VDCs
+description; s; Description
+"""),
+    _vcd("vcdGlobalRole", "cd_global_role", _ROLE),
+    _vcd("vcdRightsBundle", "cd_bundle", _ROLE),
+    _vcd("vcdCertificate", "cd_cert", """
+alias; s; Alias
+subject; s; Subject
+issuer; s; Issuer
+valid_from; t; Valid from
+valid_until; t; Valid until
+days_left; i; Days left
+description; s; Description
+"""),
+    _vcd("vcdPlugin", "cd_plugin", """
+name; s; Name
+vendor; s; Vendor
+version; s; Version
+enabled; b; Enabled
+provider_scoped; b; Provider scoped
+tenant_scoped; b; Tenant scoped
+status; s; Status
+license; s; License
+description; s; Description
+"""),
+    _vcd("vcdSettings", "cd_setting", """
+area; s; Area
+setting; s; Setting
+value; s; Value
+"""),
+    _vcd("vcdOrg", "cd_org", """
+name; s; Name
+display_name; s; Display name
+enabled; b; Enabled
+vdcs; i; Org VDCs
+catalogs; i; Catalogs
+vapps; i; vApps
+running_vms; i; Running VMs
+users; i; Users
+named_disks; i; Named disks
+can_manage_orgs; b; Can manage orgs
+can_publish; b; Can publish
+managed_by; s; Managed by
+classic_tenant; b; Classic tenant
+deployed_vm_quota; i; Deployed VM quota
+stored_vm_quota; i; Stored VM quota
+can_publish_catalogs; b; Can publish catalogs
+can_publish_externally; b; Can publish externally
+can_subscribe; b; Can subscribe
+runtime_lease_s; i; vApp runtime lease (s)
+storage_lease_s; i; vApp storage lease (s)
+poweroff_at_lease; b; Power off at runtime lease expiry
+delete_at_lease; b; Delete at storage lease expiry
+template_lease_s; i; Template storage lease (s)
+ldap_mode; s; LDAP mode
+lockout; b; Account lockout
+invalid_logins; i; Invalid logins before lockout
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdOrgSettings", "cd_org_setting", """
+org; s; Organization
+area; s; Area
+setting; s; Setting
+value; s; Value
+"""),
+    _vcd("vcdOrgVdc", "cd_vdc", """
+name; s; Name
+org; s; Organization
+enabled; b; Enabled
+status; s; Status
+allocation_model; s; Allocation model
+pvdc; s; Provider VDC
+vcenter; s; vCenter
+network_pool; s; Network pool
+network_provider; s; Network provider
+cpu_alloc_mhz; i; CPU allocation MHz
+cpu_limit_mhz; i; CPU limit MHz
+cpu_reserved_mhz; i; CPU reserved MHz
+cpu_used_mhz; i; CPU used MHz
+cpu_guaranteed_pct; f; CPU guaranteed %
+vcpu_speed_mhz; i; vCPU speed MHz
+mem_alloc_mib; i; Memory allocation MiB
+mem_limit_mib; i; Memory limit MiB
+mem_reserved_mib; i; Memory reserved MiB
+mem_used_mib; i; Memory used MiB
+mem_guaranteed_pct; f; Memory guaranteed %
+storage_limit_mib; i; Storage limit MiB
+storage_used_mib; i; Storage used MiB
+thin; b; Thin provisioning
+fast_provisioning; b; Fast provisioning
+elastic; b; Elastic
+mem_overhead; b; Include memory overhead
+vm_quota; i; VM quota
+nic_quota; i; NIC quota
+network_quota; i; Network quota
+networks; i; Networks
+vapps; i; vApps
+vms; i; VMs
+running_vms; i; Running VMs
+templates; i; Templates
+media; i; Media
+named_disks; i; Named disks
+storage_policies; i; Storage policies
+default_vm_policy; s; Default VM policy
+vgpu; b; vGPU enabled
+k8s_policies; i; Kubernetes policies
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdVdcStoragePolicy", "cd_vdc_sp", """
+name; s; Name
+vdc; s; Org VDC
+org; s; Organization
+enabled; b; Enabled
+is_default; b; Default
+limit_mib; i; Limit MiB
+used_mib; i; Used MiB
+used_pct; f; Used %
+iops_limit; i; IOPS limit
+iops_allocated; i; IOPS allocated
+disk_iops; b; Disk IOPS enabled
+vcenter; s; vCenter
+moref; s; Storage policy MoRef
+"""),
+    _vcd("vcdVdcComputePolicy", "cd_vdc_cpolicy", """
+policy; s; VM policy
+type; s; Type
+sizing_only; b; Sizing only
+vdc; s; Org VDC
+org; s; Organization
+is_default; b; Default
+"""),
+    _vcd("vcdVdcGroup", "cd_vdcgroup", """
+name; s; Name
+org; s; Organization
+type; s; Type
+status; s; Status
+dfw; b; Distributed firewall
+local_egress; b; Local egress
+universal; b; Universal networking
+network_provider; s; Network provider
+vdcs; s; Org VDCs
+vdc_count; i; Org VDC count
+description; s; Description
+"""),
+    _vcd("vcdEdgeGateway", "cd_edge", """
+name; s; Name
+org; s; Organization
+owner; s; Owner
+owner_type; s; Owner type
+status; s; Status
+uplink; s; Uplink
+uplinks; i; Uplinks
+primary_ip; s; Primary IP
+gateway_cidr; s; Gateway CIDR
+allocated_ips; i; Allocated IPs
+used_ips; i; Used IPs
+ip_spaces; b; Using IP Spaces
+dedicated; b; Dedicated uplink
+distributed_routing; b; Distributed routing
+edge_cluster; s; Edge cluster
+nsx_manager; s; NSX Manager
+backing_id; s; Backing id
+networks; i; Org VDC networks
+nat_rules; i; NAT rules
+fw_rules; i; Firewall rules
+ipsec_tunnels; i; IPsec tunnels
+bgp; b; BGP
+local_as; s; Local AS
+bgp_neighbors; i; BGP neighbors
+dns_forwarder; b; DNS forwarder
+dhcp_forwarder; b; DHCP forwarder
+load_balancer; b; Load balancer
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdNatRule", "cd_nat", """
+edge; s; Edge gateway
+org; s; Organization
+name; s; Name
+type; s; Type
+enabled; b; Enabled
+external_addresses; s; External addresses
+internal_addresses; s; Internal addresses
+external_port; s; External port
+internal_port; s; Internal port
+application; s; Application
+snat_destination; s; SNAT destination
+firewall_match; s; Firewall match
+priority; i; Priority
+logging; b; Logging
+system_rule; b; System rule
+applied_to; s; Applied to
+description; s; Description
+"""),
+    _vcd("vcdFirewallRule", "cd_fw", """
+edge; s; Edge gateway
+org; s; Organization
+category; s; Category
+ord; i; Order
+name; s; Name
+enabled; b; Enabled
+action; s; Action
+direction; s; Direction
+ip_protocol; s; IP protocol
+sources; s; Sources
+destinations; s; Destinations
+applications; s; Applications
+logging; b; Logging
+description; s; Description
+"""),
+    _vcd("vcdDfwRule", "cd_dfw", """
+vdc_group; s; VDC group
+ord; i; Order
+name; s; Name
+enabled; b; Enabled
+action; s; Action
+direction; s; Direction
+ip_protocol; s; IP protocol
+sources; s; Sources
+destinations; s; Destinations
+applications; s; Applications
+context_profiles; s; Context profiles
+logging; b; Logging
+description; s; Description
+"""),
+    _vcd("vcdFirewallGroup", "cd_fwgroup", """
+name; s; Name
+type; s; Type
+owner; s; Owner
+org; s; Organization
+edge; s; Edge gateway
+ip_addresses; s; IP addresses
+members; s; Members
+provider_scope; s; Network provider scope
+status; s; Status
+description; s; Description
+"""),
+    _vcd("vcdAppPortProfile", "cd_app_port", """
+name; s; Name
+scope; s; Scope
+org; s; Organization
+ports; s; Ports
+description; s; Description
+"""),
+    _vcd("vcdIpsecVpn", "cd_ipsec", """
+edge; s; Edge gateway
+org; s; Organization
+name; s; Name
+enabled; b; Enabled
+local_endpoint; s; Local endpoint
+local_id; s; Local ID
+local_networks; s; Local networks
+remote_endpoint; s; Remote endpoint
+remote_id; s; Remote ID
+remote_networks; s; Remote networks
+authentication; s; Authentication
+initiation; s; Initiation
+security_profile; s; Security profile
+logging; b; Logging
+description; s; Description
+"""),
+    _vcd("vcdStaticRoute", "cd_route", """
+edge; s; Edge gateway
+org; s; Organization
+name; s; Name
+network; s; Network
+next_hops; s; Next hops
+system_owned; b; System owned
+description; s; Description
+"""),
+    _vcd("vcdLbVirtualService", "cd_lb_vs", """
+edge; s; Edge gateway
+org; s; Organization
+name; s; Name
+enabled; b; Enabled
+vip; s; Virtual IP
+ports; s; Ports
+app_profile; s; Application profile
+pool; s; Pool
+se_group; s; Service engine group
+certificate; s; Certificate
+health; s; Health
+description; s; Description
+"""),
+    _vcd("vcdLbPool", "cd_lb_pool", """
+edge; s; Edge gateway
+org; s; Organization
+name; s; Name
+enabled; b; Enabled
+algorithm; s; Algorithm
+default_port; i; Default port
+members; i; Members
+enabled_members; i; Enabled members
+up_members; i; Up members
+health; s; Health
+description; s; Description
+"""),
+    _vcd("vcdOrgNetwork", "cd_net", """
+name; s; Name
+org; s; Organization
+owner; s; Owner
+type; s; Type
+connected_to; s; Connected to
+connection_type; s; Connection type
+gateway_cidr; s; Gateway CIDR
+ip_ranges; s; IP ranges
+dns; s; DNS
+dns_suffix; s; DNS suffix
+total_ips; i; Total IPs
+used_ips; i; Used IPs
+shared; b; Shared
+status; s; Status
+backing_type; s; Backing type
+backing; s; Backing
+parent_network; s; Parent network
+vlan_tagging; b; Guest VLAN tagging
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdVApp", "cd_vapp", """
+name; s; Name
+org; s; Organization
+vdc; s; Org VDC
+status; s; Status
+deployed; b; Deployed
+vms; i; VMs
+vcpus; i; vCPUs
+memory_mib; i; Memory MiB
+storage_mib; i; Storage MiB
+owner; s; Owner
+created; t; Created
+expired; b; Expired
+maintenance; b; Maintenance mode
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdVM", "cd_vm", """
+name; s; Name
+org; s; Organization
+vdc; s; Org VDC
+vapp; s; vApp
+status; s; Status
+deployed; b; Deployed
+guest_os; s; Guest OS
+detected_os; s; Detected guest OS
+vcpus; i; vCPUs
+cores_per_socket; i; Cores per socket
+memory_mib; i; Memory MiB
+disks; i; Disks
+disk_mib; i; Disk MiB
+nics; i; NICs
+primary_ip; s; Primary IP
+network; s; Network
+storage_policy; s; Storage policy
+sizing_policy; s; Sizing policy
+placement_policy; s; Placement policy
+compliant; b; Policy compliant
+vgpu_policy; b; vGPU policy
+hw_version; i; Hardware version
+tools_version; i; VMware Tools version
+firmware; s; Firmware
+tpm; b; TPM
+encrypted; b; Encrypted
+host; s; Host
+datastore; s; Datastore
+vcenter; s; vCenter
+vc_name; s; VM name in vCenter
+moref; s; MoRef
+created; t; Created
+expired; b; Expired
+description; s; Description
+id; s; Id
+"""),
+    _vcd("vcdVMNic", "cd_vm_nic", """
+vm; s; VM
+org; s; Organization
+vdc; s; Org VDC
+vapp; s; vApp
+nic; i; NIC
+is_primary; b; Primary
+connected; b; Connected
+network; s; Network
+adapter_type; s; Adapter type
+ip_mode; s; IP mode
+ip; s; IP address
+external_ip; s; External IP
+mac; s; MAC
+"""),
+    _vcd("vcdVMDisk", "cd_vm_disk", """
+vm; s; VM
+org; s; Organization
+vdc; s; Org VDC
+vapp; s; vApp
+disk; s; Disk
+size_mib; i; Size MiB
+controller; s; Controller
+bus; i; Bus
+unit; i; Unit
+thin; b; Thin
+storage_policy; s; Storage policy
+iops; i; IOPS
+shareable; b; Shareable
+encrypted; b; Encrypted
+named_disk; s; Named disk
+"""),
+    _vcd("vcdCatalog", "cd_catalog", """
+name; s; Name
+org; s; Organization
+owner; s; Owner
+published; b; Published
+shared; b; Shared
+templates; i; Templates
+media; i; Media
+local; b; Local
+created; t; Created
+"""),
+    _vcd("vcdVAppTemplate", "cd_template", """
+name; s; Name
+org; s; Organization
+catalog; s; Catalog
+vdc; s; Org VDC
+status; s; Status
+storage_policy; s; Storage policy
+owner; s; Owner
+gold_master; b; Gold master
+published; b; Published
+expired; b; Expired
+created; t; Created
+updated; t; Last updated
+"""),
+    _vcd("vcdMedia", "cd_media", """
+name; s; Name
+org; s; Organization
+catalog; s; Catalog
+vdc; s; Org VDC
+size_mib; i; Size MiB
+status; s; Status
+storage_policy; s; Storage policy
+owner; s; Owner
+media_type; s; Media type
+created; t; Created
+"""),
+    _vcd("vcdNamedDisk", "cd_named_disk", """
+name; s; Name
+org; s; Organization
+vdc; s; Org VDC
+size_mib; i; Size MiB
+storage_policy; s; Storage policy
+bus_type; s; Bus type
+attached; b; Attached
+attached_vms; i; Attached VMs
+shareable; b; Shareable
+sharing_type; s; Sharing type
+encrypted; b; Encrypted
+datastore; s; Datastore
+owner; s; Owner
+status; s; Status
+iops_limit; i; IOPS limit
+description; s; Description
+"""),
+    _vcd("vcdUser", "cd_user", """
+org; s; Organization
+username; s; User name
+full_name; s; Full name
+enabled; b; Enabled
+provider_type; s; Provider type
+roles; s; Roles
+role_from_group; b; Role from group
+locked; b; Locked
+stranded; b; Stranded
+deployed_vm_quota; i; Deployed VM quota
+stored_vm_quota; i; Stored VM quota
+description; s; Description
+"""),
+    _vcd("vcdGroup", "cd_group", """
+name; s; Name
+org; s; Organization
+role; s; Role
+provider_type; s; Provider type
+read_only; b; Read only
+"""),
+    _vcd("vcdRole", "cd_role", """
+org; s; Organization
+name; s; Name
+read_only; b; Read only
+bundle_key; s; Bundle key
+description; s; Description
+"""),
+    _vcd("vcdHealth", "cd_health", """
+name; s; Name
+kind; s; Kind
+org; s; Organization
+message; s; Message
+"""),
+    _vcd("vcdMetaData", "cd_meta", """
+server; s; Cloud Director
+version; s; Cloud Director version
+api_version; s; API version
+collector_version; s; VEAT-Collector version
+created; t; xlsx creation datetime
+time_zone; s; Time zone
+anonymized; b; Anonymized
+"""),
+)
+
+TABS = TABS + VCD_TABS
+# The Cloud Director tables (VEAT Collector 1.8+).
+VCD_TABLES = tuple(t.table for t in VCD_TABS)
 
 # The Supervisor/VPC tables, for code that treats them as a group.
 WCP_TABLES = tuple(t.table for t in TABS if t.collector_only and t.table.startswith(("sv", "nsx_")))

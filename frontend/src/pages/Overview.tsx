@@ -4,7 +4,7 @@ import { BarList, CPU_STATUSES, Meter, SEVERITIES, StackBar, VERDICTS, segmentsO
 import { NeedsData } from "../components/Layout";
 import { DataTable } from "../components/Table";
 import type { Col } from "../components/Table";
-import { Badge, Card, ErrorBox, Loading, PageHead, Tile } from "../components/ui";
+import { Badge, Banner, Card, ErrorBox, Loading, PageHead, Tile } from "../components/ui";
 import { compact, date, gib, int, num, pct, ratio, tib } from "../format";
 import { usePid, useProject, useView } from "../hooks";
 
@@ -57,12 +57,17 @@ function OverviewBody() {
   return (
     <div className="page">
       <PageHead title={project.name}
-        sub={<>{int(t.vcenters)} vCenter Server{t.vcenters === 1 ? "" : "s"} · {int(t.datacenters)} datacenters · exported {data.sources.map((x) => String(x.exported_at).slice(0, 10)).join(", ")}</>}>
+        sub={<>{int(t.vcenters)} vCenter Server{t.vcenters === 1 ? "" : "s"} · {int(t.datacenters)} datacenters
+          {project.stats.vcd_sites ? <> · {int(project.stats.vcd_sites)} Cloud Director</> : null} · exported {data.sources.map((x) => String(x.exported_at).slice(0, 10)).join(", ")}</>}>
         <Link className="btn" to={`${base}/report`}>Report</Link>
         <Link className="btn primary" to={`${base}/readiness`}>VCF 9.1 readiness</Link>
       </PageHead>
 
       <div className="stack">
+        {Boolean(project.stats.vcd_sites) && !t.vcenters && (
+          <Banner>This project holds only a Cloud Director export: the vCenter views stay empty until the exports of its vCenters are
+            imported under <Link to={`${base}/sources`}>Data sources</Link>. The tenants are under <Link to={`${base}/cloud-director`}>Cloud Director</Link>.</Banner>
+        )}
         <div className="grid gauto">
           <Tile label="Virtual machines" value={compact(t.vms)} foot={`${int(t.vms_on)} powered on · ${int(t.templates)} templates`} />
           <Tile label="Hosts" value={int(t.hosts)} foot={`${int(t.clusters)} clusters · ${int(t.sockets)} sockets`} />
@@ -73,6 +78,10 @@ function OverviewBody() {
           {Boolean(project.stats.supervisors || project.stats.vpcs) && (
             <Tile label="vSphere Supervisors" value={int(project.stats.supervisors ?? 0)}
               foot={<Link to={`${base}/supervisors`}>{int(project.stats.vpcs ?? 0)} NSX VPCs · details</Link>} />
+          )}
+          {Boolean(project.stats.vcd_sites) && (
+            <Tile label="Cloud Director" value={int(project.stats.vcd_orgs ?? 0)} unit="organizations"
+              foot={<Link to={`${base}/cloud-director`}>{int(project.stats.vcd_vms ?? 0)} tenant VMs · details</Link>} />
           )}
           {Boolean(project.stats.gpus || project.stats.vm_gpus) && (
             <Tile label="GPUs" value={int(project.stats.gpus ?? 0)}

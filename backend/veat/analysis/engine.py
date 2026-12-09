@@ -9,13 +9,13 @@ from typing import Any
 import duckdb
 
 from ..rvtools.importer import ensure_schema
-from . import derive, hcl, hclmatch, network, readiness, refdata, roles, rules, supervisor, vcd
+from . import clouddir, derive, hcl, hclmatch, network, readiness, refdata, roles, rules, supervisor, vcd
 from . import settings as settings_mod
 
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 7
+ENGINE_VERSION = 8
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (
@@ -50,6 +50,7 @@ def analyze(cur: duckdb.DuckDBPyConnection, stored_settings: dict[str, Any] | No
     derive.build(cur, int(s["ha_failures"]))
     network.build(cur)
     vcd.build(cur)
+    clouddir.build(cur)
     supervisor.build(cur)
     hcl_info = hclmatch.build(cur, s["target_version"], hcl.release_key(s["vcf_release"]) or "9.1")
     cur.execute(_FINDING_DDL)
@@ -84,18 +85,21 @@ def analyze(cur: duckdb.DuckDBPyConnection, stored_settings: dict[str, Any] | No
 def project_stats(cur: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     """Headline numbers cached on the project record for the project list."""
     row = cur.execute("""
-        SELECT (SELECT count(*) FROM source), (SELECT count(*) FROM vm_x WHERE NOT template),
+        SELECT (SELECT count(*) FROM source WHERE kind = 'vcenter'), (SELECT count(*) FROM vm_x WHERE NOT template),
                (SELECT count(*) FROM host_x), (SELECT count(*) FROM cluster_x WHERE NOT standalone),
                (SELECT count(*) FROM datastore_x),
                (SELECT count(*) FROM finding_v WHERE list_contains(tracks, 'health') AND severity IN ('critical', 'high')),
                (SELECT count(*) FROM finding_v WHERE readiness = 'blocker'),
                (SELECT count(*) FROM sv), (SELECT count(*) FROM nsx_vpc),
                (SELECT count(*) FROM host_gpu), (SELECT count(*) FROM vm_gpu),
-               (SELECT count(*) FROM host_disk_x WHERE nvme)
+               (SELECT count(*) FROM host_disk_x WHERE nvme),
+               (SELECT count(*) FROM source WHERE kind = 'vcd'), (SELECT count(*) FROM cd_org_x), (SELECT count(*) FROM cd_vm)
     """).fetchone()
-    keys = ("sources", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers", "supervisors", "vpcs",
-            "gpus", "vm_gpus", "nvme_devices")
-    return dict(zip(keys, row))
+    keys = ("vcenters", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers", "supervisors", "vpcs",
+            "gpus", "vm_gpus", "nvme_devices", "vcd_sites", "vcd_orgs", "vcd_vms")
+    out = dict(zip(keys, row))
+    out["sources"] = out["vcenters"] + out["vcd_sites"]
+    return out
 
 
 def is_analyzed(cur: duckdb.DuckDBPyConnection) -> bool:

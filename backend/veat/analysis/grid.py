@@ -505,14 +505,67 @@ ENTITIES: dict[str, Entity] = {e.key: e for e in (
         """), "severity_rank", "Analysis"),
 )}
 
+# Cloud Director (VEAT Collector 1.8+): one grid per sheet, generated from the import schema.
+_CD_LABELS = {
+    "cd_site": "Site", "cd_cell": "Cells", "cd_vcenter": "vCenters", "cd_nsx": "NSX Managers", "cd_pvdc": "Provider VDCs",
+    "cd_pvdc_sp": "Provider VDC storage policies", "cd_host": "Hosts", "cd_ds": "Datastores", "cd_netpool": "Network pools",
+    "cd_extnet": "Provider gateways", "cd_ipspace": "IP Spaces", "cd_edge_cluster": "Edge clusters", "cd_cpolicy": "VM policies",
+    "cd_global_role": "Global roles", "cd_bundle": "Rights bundles", "cd_cert": "Certificates", "cd_plugin": "UI plug-ins",
+    "cd_setting": "Provider settings", "cd_org": "Organizations", "cd_org_setting": "Organization settings", "cd_vdc": "Org VDCs",
+    "cd_vdc_sp": "Org VDC storage policies", "cd_vdc_cpolicy": "Org VDC VM policies", "cd_vdcgroup": "VDC groups",
+    "cd_edge": "Edge gateways", "cd_nat": "NAT rules", "cd_fw": "Edge firewall rules", "cd_dfw": "Distributed firewall rules",
+    "cd_fwgroup": "Firewall groups", "cd_app_port": "Application port profiles", "cd_ipsec": "IPsec VPN tunnels",
+    "cd_route": "Static routes", "cd_lb_vs": "Load balancer virtual services", "cd_lb_pool": "Load balancer pools",
+    "cd_net": "Org VDC networks", "cd_vapp": "vApps", "cd_vm": "VMs", "cd_vm_nic": "VM NICs", "cd_vm_disk": "VM disks",
+    "cd_catalog": "Catalogs", "cd_template": "vApp templates", "cd_media": "Media", "cd_named_disk": "Named disks",
+    "cd_user": "Users", "cd_group": "Groups", "cd_role": "Roles", "cd_health": "Cloud Director health",
+}
+# Grids that read a derived table, with the extra columns it adds.
+_CD_DERIVED = {"cd_vm": ("cd_vm_x", "vc_cluster:Cluster (vCenter)\nvc_host:Host (vCenter)\n-vc_match:vCenter match"),
+               "cd_net": ("cd_net_x", "kind:Kind")}
+
+
+def _cd_fmt(name: str, typ: str) -> str:
+    if typ == "b":
+        return "bool"
+    if typ == "t":
+        return "date"
+    if typ in ("i", "f"):
+        return "mib" if name.endswith("_mib") else "mhz" if name.endswith("_mhz") else "pct" if name.endswith("_pct") else "int" if typ == "i" else "num"
+    return "text"
+
+
+def _cd_entities() -> list[Entity]:
+    from ..rvtools.schema import VCD_TABS  # noqa: PLC0415
+    out = []
+    for t in VCD_TABS:
+        if t.table not in _CD_LABELS:
+            continue
+        table, extra = _CD_DERIVED.get(t.table, (t.table, ""))
+        cols = []
+        for i, c in enumerate(t.columns):
+            if c.name == "vcd_server":
+                continue
+            hidden = i >= 9 or c.name in ("description", "id")
+            cols.append(Col(c.name, c.label or c.name, _cd_fmt(c.name, c.type), not hidden))
+        cols += list(_cols(extra)) if extra else []
+        cols.append(Col("vcd_server", "Cloud Director", "text", False))
+        out.append(Entity(t.table, _CD_LABELS[t.table], table, tuple(cols), t.columns[0].name, "Cloud Director"))
+    return out
+
+
+ENTITIES.update({e.key: e for e in _cd_entities()})
+
 OPS = {"eq": "=", "ne": "<>", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
 
 
-def describe(gpus: bool = True) -> list[dict[str, Any]]:
-    """The grid types for the Inventory page; the GPU grids only when the project has GPU data (VEAT Collector 1.6+)."""
+def describe(gpus: bool = True, vcd: bool = False) -> list[dict[str, Any]]:
+    """The grid types for the Inventory page; the GPU grids only when the project has GPU data (VEAT Collector 1.6+),
+    the Cloud Director grids only when it holds a Cloud Director export (VEAT Collector 1.8+)."""
     return [{"key": e.key, "label": e.label, "group": e.group, "sort": e.sort,
              "columns": [{"key": c.key, "label": c.label, "fmt": c.fmt, "default": c.default} for c in e.columns]}
-            for e in ENTITIES.values() if e.key != "findings" and (gpus or e.group != "GPUs")]
+            for e in ENTITIES.values() if e.key != "findings" and (gpus or e.group != "GPUs")
+            and (vcd or e.group != "Cloud Director")]
 
 
 def _where(e: Entity, q: str | None, filters: list[dict] | None, extra: tuple[str, list] | None) -> tuple[str, list]:

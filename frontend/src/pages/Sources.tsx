@@ -41,7 +41,7 @@ export default function Sources() {
         const rows = Object.values(res.import.tabs as Record<string, number>).reduce((a, b) => a + b, 0);
         results.push({
           file: file.name, ok: true, detail: res.import,
-          message: `${res.import.vcenter}: ${int(rows)} rows from ${Object.keys(res.import.tabs).length} tabs imported in ${res.import.seconds}s, analysed in ${res.stats.analysis_seconds}s.`,
+          message: `${res.import.kind === "vcd" ? "Cloud Director " : ""}${res.import.vcenter}: ${int(rows)} rows from ${Object.keys(res.import.tabs).length} tabs imported in ${res.import.seconds}s, analysed in ${res.stats.analysis_seconds}s.`,
         });
       } catch (err) {
         results.push({ file: file.name, ok: false, message: err instanceof Error ? err.message : "Import failed." });
@@ -67,7 +67,7 @@ export default function Sources() {
   return (
     <div className="page">
       <PageHead title="Data sources"
-        sub="Import one RVTools or VEAT Collector export per vCenter Server. Importing a newer export of the same vCenter replaces its previous data; analysis re-runs automatically.">
+        sub="Import one RVTools or VEAT Collector export per vCenter Server, and the VEAT Collector export of each VMware Cloud Director that manages them. Importing a newer export of the same vCenter or Cloud Director replaces its previous data; analysis re-runs automatically.">
         {project?.stats.sources ? <Link className="btn primary" to={`/p/${pid}/overview`}>Open overview</Link> : null}
       </PageHead>
       <div className="stack">
@@ -81,8 +81,8 @@ export default function Sources() {
           ) : (
             <>
               <Icon name="upload" size={26} />
-              <p style={{ marginTop: 8, fontWeight: 600 }}>Drop RVTools exports here, or click to choose files</p>
-              <p className="muted">.xlsx (all tabs) or a .zip of the CSV exports · RVTools 3.x and 4.x layouts · VEAT Collector</p>
+              <p style={{ marginTop: 8, fontWeight: 600 }}>Drop RVTools or VEAT Collector exports here, or click to choose files</p>
+              <p className="muted">.xlsx (all tabs) or a .zip of the CSV exports · RVTools 3.x and 4.x layouts · VEAT Collector vCenter and Cloud Director exports</p>
             </>
           )}
         </div>
@@ -101,7 +101,9 @@ export default function Sources() {
             <div className="empty">Nothing imported yet.</div>
           ) : (
             <DataTable rows={sources.data} rowKey={(s) => String(s.id)} csv="imported-sources" cols={[
-              { key: "vcenter", label: "vCenter Server", render: (s) => <b>{s.vcenter}</b> },
+              { key: "vcenter", label: "Source", render: (s) => <b>{s.vcenter}</b> },
+              { key: "kind", label: "Kind", value: (s) => (s.kind === "vcd" ? "Cloud Director" : "vCenter"),
+                render: (s) => (s.kind === "vcd" ? <Link to={`/p/${pid}/cloud-director`}>Cloud Director</Link> : "vCenter") },
               { key: "vcenter_version", label: "Version" },
               { key: "filename", label: "File", className: "clip", title: (s) => s.filename },
               { key: "size_bytes", label: "Size", num: true, render: (s) => bytes(s.size_bytes) },
@@ -120,6 +122,8 @@ export default function Sources() {
             <li>Run RVTools against vCenter (not a single host) with a read-only account and use <b>File &gt; Export all to Excel</b>.</li>
             <li>Keep every tab: compatibility needs vHost, vNIC and vHBA; readiness also uses dvSwitch, vSC_VMK, vDatastore and vCluster.</li>
             <li>Usage values in RVTools are one sample at export time. Export during business hours for a representative picture.</li>
+            <li>VMware Cloud Director: collect it with VEAT Collector 1.8 or later (<span className="mono">--source vcd</span>, a provider account) at the
+              same time as its vCenters, and import both here. VEAT matches tenant VMs to their vCenter VMs.</li>
           </ul>
         </Card>
       </div>

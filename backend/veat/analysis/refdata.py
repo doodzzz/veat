@@ -207,3 +207,13 @@ def version_num(version: str) -> int:
 def memory_tiering() -> dict[str, Any]:
     """NVMe memory tiering rules (packs before 2026.12.3 lack them)."""
     return load()["vcf"].get("memory_tiering") or bundled()["vcf"]["memory_tiering"]
+
+
+def vcfa_migration() -> dict[str, Any]:
+    """Cloud Director to VCF Automation 9.1 migration facts, mapping and gap texts (packs before 2026.12.4 lack them)."""
+    return load()["vcf"].get("vcfa_migration") or bundled()["vcf"]["vcfa_migration"]
+
+
+def source_url(key: str | None) -> str | None:
+    """A reference pack source id (e.g. 'kb451182') as its URL."""
+    return load().get("sources", {}).get(key or "") or bundled().get("sources", {}).get(key or "")

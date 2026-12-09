@@ -34,6 +34,8 @@ from ..config import get_config
 from . import stage
 from .schema import BY_TABLE, TABS, Tab, match_sheet
 
+BY_SHEET = {t.sheet: t for t in TABS}
+
 log = logging.getLogger("veat.import")
 
 
@@ -45,11 +47,12 @@ class ImportError_(ValueError):
 class ImportResult:
     source_id: int
     filename: str
-    vcenter: str
+    vcenter: str                    # the vCenter, or for a Cloud Director export the Cloud Director ("VCD Server")
     rvtools_version: str
     tabs: dict[str, int] = field(default_factory=dict)
     missing_tabs: list[str] = field(default_factory=list)
     seconds: float = 0.0
+    kind: str = "vcenter"           # "vcenter" or "vcd"
 
 
 SOURCE_DDL = """
@@ -57,13 +60,18 @@ CREATE TABLE IF NOT EXISTS source (
     id INTEGER PRIMARY KEY,
     filename VARCHAR, sha256 VARCHAR, size_bytes BIGINT,
     vcenter VARCHAR, vcenter_version VARCHAR, rvtools_version VARCHAR,
-    exported_at VARCHAR, imported_at TIMESTAMP, tabs VARCHAR
+    exported_at VARCHAR, imported_at TIMESTAMP, tabs VARCHAR, kind VARCHAR
 )
 """
 
 
 def ensure_schema(cur: duckdb.DuckDBPyConnection) -> None:
     cur.execute(SOURCE_DDL)
+    # Projects from before 1.11 have no source kind: everything in them is a vCenter export.
+    if not cur.execute("SELECT count(*) FROM duckdb_columns() WHERE schema_name = current_schema() "
+                       "AND table_name = 'source' AND column_name = 'kind'").fetchone()[0]:
+        cur.execute("ALTER TABLE source ADD COLUMN kind VARCHAR")
+    cur.execute("UPDATE source SET kind = 'vcenter' WHERE kind IS NULL")
     for tab in TABS:
         cur.execute(tab.ddl)
     # Projects created by an older release lack the columns added to a tab since; add them (empty) in place.
@@ -164,10 +172,11 @@ def _export_time(value: str | None) -> str:
 
 
 def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> ImportResult:
-    """Import one RVTools export into the project open on ``cur`` (inside a transaction).
+    """Import one export into the project open on ``cur`` (inside a transaction): an RVTools or VEAT Collector
+    vCenter export, or a VEAT Collector Cloud Director export (its sheets all start with "vcd").
 
-    Re-importing a file with the same vCenter replaces that vCenter's previous data,
-    so a project always holds the latest export per vCenter.
+    Re-importing a file of the same vCenter (or Cloud Director) replaces its previous data,
+    so a project always holds the latest export per vCenter and per Cloud Director.
     """
     started = time.perf_counter()
     ensure_schema(cur)
@@ -187,34 +196,49 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     counts = {t.sheet: counts[t.sheet] for t in TABS if t.sheet in counts}  # stable, schema order
+    kinds = {BY_SHEET[k].kind for k in counts}
+    if kinds == {"vcenter", "vcd"}:
+        raise ImportError_("This file mixes vCenter sheets and Cloud Director (vcd…) sheets. Import the vCenter export and the "
+                           "Cloud Director export as two separate files.")
+    kind = "vcd" if kinds == {"vcd"} else "vcenter"
+    tabs = [t for t in TABS if t.kind == kind]
 
-    missing_required = [t.sheet for t in TABS if t.required and not counts.get(t.sheet)]
+    missing_required = [t.sheet for t in tabs if t.required and not counts.get(t.sheet)]
     if missing_required:
-        raise ImportError_(
-            f"This does not look like an RVTools or VEAT Collector export: required tab(s) {', '.join(missing_required)} "
-            "are missing or empty.")
+        what = "a VEAT Collector Cloud Director export" if kind == "vcd" else "an RVTools or VEAT Collector export"
+        raise ImportError_(f"This does not look like {what}: required tab(s) {', '.join(missing_required)} are missing or empty.")
 
-    vcenter = (cur.execute(
-        "SELECT coalesce((SELECT max(vcenter) FROM vsource WHERE source_id = $1), "
-        "(SELECT max(vcenter) FROM vm WHERE source_id = $1), "
-        "(SELECT max(vcenter) FROM host WHERE source_id = $1))", [source_id]).fetchone()[0]
-        or Path(filename).stem)
-    meta = cur.execute(
-        "SELECT (SELECT max(fullname) FROM vsource WHERE source_id = $1), "
-        "(SELECT coalesce('VEAT-Collector ' || max(collector_version), max(rvtools_version)) FROM vmeta WHERE source_id = $1), "
-        "(SELECT max(execution_time) FROM vmeta WHERE source_id = $1)", [source_id]).fetchone()
+    if kind == "vcd":
+        vcenter = (cur.execute(
+            "SELECT coalesce((SELECT max(vcd_server) FROM cd_site WHERE source_id = $1), "
+            "(SELECT max(server) FROM cd_meta WHERE source_id = $1))", [source_id]).fetchone()[0] or Path(filename).stem)
+        meta = cur.execute(
+            "SELECT (SELECT max(version) FROM cd_site WHERE source_id = $1), "
+            "(SELECT 'VEAT-Collector ' || max(collector_version) FROM cd_meta WHERE source_id = $1), "
+            "(SELECT strftime(max(created), '%Y-%m-%d %H:%M:%S') FROM cd_meta WHERE source_id = $1)", [source_id]).fetchone()
+    else:
+        vcenter = (cur.execute(
+            "SELECT coalesce((SELECT max(vcenter) FROM vsource WHERE source_id = $1), "
+            "(SELECT max(vcenter) FROM vm WHERE source_id = $1), "
+            "(SELECT max(vcenter) FROM host WHERE source_id = $1))", [source_id]).fetchone()[0]
+            or Path(filename).stem)
+        meta = cur.execute(
+            "SELECT (SELECT max(fullname) FROM vsource WHERE source_id = $1), "
+            "(SELECT coalesce('VEAT-Collector ' || max(collector_version), max(rvtools_version)) FROM vmeta WHERE source_id = $1), "
+            "(SELECT max(execution_time) FROM vmeta WHERE source_id = $1)", [source_id]).fetchone()
 
-    # Latest export wins for a given vCenter.
-    for (old,) in cur.execute("SELECT id FROM source WHERE vcenter = ?", [vcenter]).fetchall():
+    # Latest export wins for a given vCenter (or Cloud Director).
+    for (old,) in cur.execute("SELECT id FROM source WHERE vcenter = ? AND kind = ?", [vcenter, kind]).fetchall():
         delete_source(cur, old)
 
     cur.execute(
-        "INSERT INTO source VALUES (?, ?, ?, ?, ?, ?, ?, ?, now()::TIMESTAMP, ?)",
+        "INSERT INTO source (id, filename, sha256, size_bytes, vcenter, vcenter_version, rvtools_version, exported_at, "
+        "imported_at, tabs, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, now()::TIMESTAMP, ?, ?)",
         [source_id, filename, _sha256(path), path.stat().st_size, vcenter, meta[0], meta[1] or "",
-         _export_time(meta[2]), ", ".join(f"{k}:{v}" for k, v in counts.items())],
+         _export_time(meta[2]), ", ".join(f"{k}:{v}" for k, v in counts.items()), kind],
     )
     return ImportResult(
         source_id=source_id, filename=filename, vcenter=vcenter, rvtools_version=meta[1] or "",
-        tabs=counts, missing_tabs=[t.sheet for t in TABS if t.sheet not in counts and not t.collector_only],
-        seconds=round(time.perf_counter() - started, 3),
+        tabs=counts, missing_tabs=[t.sheet for t in tabs if t.sheet not in counts and (kind == "vcd" or not t.collector_only)],
+        seconds=round(time.perf_counter() - started, 3), kind=kind,
     )

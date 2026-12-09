@@ -26,7 +26,10 @@
 | `veat/analysis/supervisor.py` | vSphere Supervisors and NSX VPCs (VEAT Collector 1.3 sheets): `sv_x`, `sv_cluster`, `sv_ns_x`, `sv_svc_x`, `ipblock_x`; the Kubernetes window per 9.1.x release, every Supervisor and VPC IPv4 range with its reach (internal, routed, workload, control plane), the size of the Supervisor on a cluster for sizing, and the Supervisors & VPCs read model |
 | `veat/analysis/hcl.py`, `veat/api/hcl.py` | Administration › Update HCL: parse the Broadcom Compatibility Guide's CSV exports (Systems / Servers, CPU Series, IO Devices, GPUs), store each category as normalised JSON in `<data_dir>/hcl/<category>.json`, and the stamp that re-analyses projects when a list changes |
 | `veat/analysis/hclmatch.py` | Match each project against the uploaded lists: `hcl_host` (server model + CPU series, CPU series), `hcl_device` (HBA models; NIC model, vendor and PCI IDs), `hcl_gpu` (VM class vGPU profiles), and the hcl_* columns of `host_nic_x`, `host_hba_x`, `host_gpu_x` (by PCI device ID, else model name) and `vm_gpu_x`; where the guide matched, it sets `host_x.cpu_status` / `cpu_status_vcf` and replaces the driver-name rules |
-| `veat/analysis/vcd.py` | VMware Cloud Director tenants: `vcd_vm` parsed from resource pool and folder names; tenant grouping (by settings) at query time |
+| `veat/analysis/vcd.py` | VMware Cloud Director tenants: `vcd_vm` parsed from resource pool and folder names; tenant grouping (by settings) at query time. Used only when the project has no Cloud Director export |
+| `veat/analysis/clouddir.py` | Cloud Director exports (VEAT Collector 1.8): the derived `cd_*_x` tables and the vCenter join, the Cloud Director read models (overview, organizations, one organization with its tenant topology), the provider-wide and per-organization migration checks and verdicts |
+| `veat/analysis/vcfa.py` | One organization's VCF Automation counterpart: mapping, transit gateways, VPCs, subnets, vSphere Namespaces, region quotas, design, gaps and the target graph |
+| `veat/analysis/vcdrules.py` | The `VCD-*` health and `VCFA-*` migration rules over the Cloud Director tables |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
 | `veat/analysis/bundle.py` | Reporting bundle: collects every read model once, writes the numbered CSV files, the README index, the workbook and the presentation into one ZIP |
@@ -53,9 +56,10 @@ RVTools .xlsx ──calamine──> rows ──csv──> DuckDB read_csv (all V
                                               │  derive.py (joins + reference pack lookups)
                                               ▼
               vm_x, host_x, cluster_x, datastore_x, ds_host, dvs_host, src_x
-                                              │  network.py, vcd.py, supervisor.py
+                                              │  network.py, vcd.py, supervisor.py, clouddir.py
                                               ▼
-              pg_x, nic_x, vm_ip, vmk_x, vcd_vm, sv_x, sv_cluster, sv_ns_x, sv_svc_x, ipblock_x
+              pg_x, nic_x, vm_ip, vmk_x, vcd_vm, sv_x, sv_cluster, sv_ns_x, sv_svc_x, ipblock_x,
+              cd_vm_x, cd_edge_x, cd_net_x, cd_nic_x, cd_vdc_x, cd_org_x
                                               │  rules.py (one INSERT … SELECT per rule)
                                               ▼
               finding, rule ──> finding_v ──> readiness_hit, host_readiness, cluster_readiness
@@ -74,8 +78,10 @@ half-analysed project. A failed import rolls back completely.
   `%` signs, several date formats and Excel's float representation of integers.
 - **Scale.** Workbooks over 4 MB are staged by up to four worker processes (one sheet each, `spawn`
   context). If worker processes are unavailable the import continues in-process.
-- **Identity.** A source is one vCenter. Importing a file whose vCenter already exists in the project
-  replaces that source. Every table carries `source_id`, so names may repeat across vCenters.
+- **Identity.** A source is one vCenter, or one Cloud Director (`source.kind` = `vcenter` or `vcd`). Importing a
+  file whose vCenter (or Cloud Director, by its `VCD Server`) already exists in the project replaces that source.
+  Every table carries `source_id`, so names may repeat across vCenters. A file with both vCenter sheets and
+  Cloud Director (`vcd…`) sheets is refused.
 
 ### Analysis details
 
@@ -116,7 +122,7 @@ half-analysed project. A failed import rolls back completely.
   VMkernel subnet); workload and control plane ranges are only checked against VMkernel subnets and addresses, since
   VMs on them are expected.
 
-### VMware Cloud Director details
+### VMware Cloud Director details (inferred from vCenter names)
 
 - An **Org VDC** is the last resource pool segment named `<name> (<uuid>)` that is not `System vDC (<uuid>)`; the
   latter identifies the Provider VDC's pool. The **organisation** is the folder named `<name> (<uuid>)` just
@@ -126,6 +132,36 @@ half-analysed project. A failed import rolls back completely.
 - **Tenant grouping:** *auto* (organisation, else Org VDC), *vdc*, or *prefix* (first capture group of a regular
   expression on the Org VDC name; validated in Python and RE2; Org VDCs that do not match stay their own
   tenant and are counted).
+
+### Cloud Director details (VEAT Collector 1.8+)
+
+- **Import.** The 48 sheets of a Cloud Director export load into `cd_*` tables (`cd_site`, `cd_org`, `cd_vdc`,
+  `cd_edge`, `cd_net`, `cd_vm`, …; `schema.VCD_TABS`, one `vcd_server` column each). The only required sheet is
+  vcdSite. `vcd_vm` keeps its name for the tenant view VEAT infers from vCenter names.
+- **Derived tables** (`analysis/clouddir.py`): `cd_vc_map` matches each vCenter registered in Cloud Director to an
+  imported vCenter export (instance UUID, else the host name of its URL, else its name); `cd_vm_x` joins every VM to
+  its vCenter VM by MoRef, else by its name in vCenter (`vc_match`: matched, not found, not imported); `cd_edge_x`
+  lists every provider gateway of an edge gateway (the collector names the first uplink; the others are found by
+  their gateway CIDR) and counts its services; `cd_net_x` gives each network a kind (routed, isolated, imported,
+  direct) and whether a VDC group owns it; `cd_nic_x` resolves each VM NIC to its network (the owner VDC first, then
+  the VDC group the VM's VDC belongs to); `cd_vdc_x` and `cd_org_x` roll up per Org VDC and organization.
+- **Tenant topology** (`clouddir.topology`): nodes in six columns (provider gateways, edge gateways, Org VDCs and VDC
+  groups, networks, vApps, VMs) and links (uplink, owner, owner, vApp on a network, VM in a vApp). vApps and VMs
+  carry `parents`: the page shows them when a parent is expanded. VDCs that only belong to a VDC group (no network
+  or edge gateway of their own) are folded into the group's box. `components/TierGraph.tsx` lays the columns out
+  left to right, each column ordered by its parents' positions, with curved links and chain highlighting.
+- **VCF Automation** (`analysis/vcfa.py`, texts in the reference pack's `vcf.vcfa_migration`): the Migration Tool's
+  object mapping, one transit gateway per edge gateway (plus the organization's default transit gateway for VPCs
+  without one), one VPC per Org VDC or VDC group, one subnet per network (type from the IP Spaces, route advertisement,
+  BGP, sharing and SNAT), one vSphere Namespace per vApp (`<Org VDC>-<vApp>` as a DNS label), region quotas from the
+  Org VDCs. The design: dedicated external connection when a provider gateway is dedicated to the organization;
+  centralized transit gateway when IPsec, BGP or a stateful service is in use, else distributed; connectivity
+  pattern D with several exits, B when private addresses are advertised, else Default Outbound NAT (or public
+  subnets).
+- **Checks** (`analysis/vcdrules.py`): health (`VCD-*`, track health) and migration (`VCFA-*`, track vcf with a
+  readiness weight). The organization is written in the finding's `datacenter` column (NULL for provider-wide
+  checks), so an organization's verdict is its worst finding plus the provider-wide ones. These findings never
+  reach a vCenter cluster's readiness.
 
 ### vSphere Supervisor details
 
@@ -244,7 +280,8 @@ case- and space-insensitive. Licensed cores per host are `CPUs × max(cores per 
 20,000 VMs: 6.5 s). CSV files are UTF-8 with a BOM and CRLF line ends, lists joined with `; `, formula-like text
 prefixed with an apostrophe. The presentation alone is `GET …/report-deck.pptx`. Slide titles state the
 message; status is never shown by colour alone (each badge has a glyph). The *Prepared by* line is the
-query-time project setting `report_prepared_by`.
+query-time project setting `report_prepared_by`. With a Cloud Director export the bundle adds eleven CSVs, five
+workbook sheets and two slides (`clouddir.targets` computes every organization's VCF Automation counterpart once).
 
 ## Extending
 

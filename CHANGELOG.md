@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.11.0
+
+**Cloud Director exports as a data source, tenant topologies, and each tenant's VCF Automation counterpart**
+
+* **Import**: the VEAT Collector 1.8 Cloud Director workbook (48 `vcd…` sheets) is a source of its own, in the same
+  project as the vCenter exports (or alone). A file is either a vCenter or a Cloud Director export; importing the
+  same Cloud Director again replaces it. Each Cloud Director VM is joined to its vCenter VM by MoRef, else by its
+  name in vCenter, through the vCenter registered in Cloud Director (instance UUID, else URL host, else name).
+* **Explore › Cloud Director** (shown when a Cloud Director export is imported; replaces *VCD tenants* inferred from
+  vCenter names): organizations with their verdict, compute and storage (provider VDCs, Org VDCs, storage policies,
+  hosts, datastores), networking (provider gateways, IP Spaces, edge gateways, networks, NAT, firewall, IPsec,
+  routes, load balancer), policies and roles, cells, certificates and plug-ins, the migration to VCF Automation per
+  organization, and health.
+* **Organization page**: a **tenant topology** of provider gateways → edge gateways → Org VDCs and VDC groups →
+  networks → vApps → VMs (vApps and VMs collapsed, open per node or all at once; hover or select a node to
+  highlight its chain; a drawer with the node's details), and tabs for Org VDCs, networks, edge services, vApps and
+  VMs (with the vCenter cluster and its VCF 9.1 readiness), catalogs, identity and migration checks.
+* **VCF Automation** tab per organization, after the VCF Automation 9.1 Migration Tool: the equivalent All Apps
+  organization as a diagram (external connections → transit gateways → VPCs → subnets → vSphere Namespaces), the
+  object mapping (carried by the tool, partly, to verify, to rebuild, none), the gaps, region quotas, transit
+  gateways (centralized or distributed, and why), subnets with their type, namespaces, IP blocks, content libraries,
+  security and identity, and the suggested external connectivity design (after the *VCF 9.1 CTGW external
+  connectivity* series: dedicated or shared exit, Default Outbound NAT, Private-TGW advertisement, several exits).
+* **Rules** (reference pack 2026.12.4, `vcf.vcfa_migration`): 14 Cloud Director health rules (`VCD-*`: cells,
+  vCenter and host state, datastore free space, storage policy limits, disabled or unrealised objects, leases,
+  certificates, edge cluster load, IP Space usage, VMs not found in vCenter) and 17 migration checks (`VCFA-*`:
+  Cloud Director 10.6.2, NSX-V, provider VDCs on one NSX Manager across vCenters (KB 451182), extensions on request
+  only, edge firewall rules the migration skips (IPv6, custom port profiles, non-L4 services), firewall groups,
+  distributed firewall, edge services, isolated and imported networks, VDC groups across regions, fast
+  provisioning, local users, sub-providers, named disks). 148 rules in all, 74 automated readiness checks.
+* **Inventory**: 47 Cloud Director grids. **Reports**: eleven bundle CSVs, five workbook sheets and two slides.
+* `scripts/gen_rvtools.py --vcd PATH` writes a Cloud Director export consistent with the vCenter demo
+  (`examples/demo-veat-collector-vcd.xlsx`).
+* Engine 8 (projects are re-analysed when opened). 251 tests (new `test_clouddir.py`).
+
 ## 1.10.0
 
 **NVMe Memory Tiering assessment, the vSAN SSD and Memory Tiering lists, and an About page**

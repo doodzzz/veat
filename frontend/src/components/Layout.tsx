@@ -174,6 +174,9 @@ export function ProjectShell() {
                 {Boolean(project.stats.supervisors || project.stats.vpcs) && (
                   <Item to={`${base}/supervisors`} icon="namespace">Supervisors & VPCs</Item>
                 )}
+                {Boolean(project.stats.vcd_sites) && (
+                  <Item to={`${base}/cloud-director`} icon="cloud">Cloud Director</Item>
+                )}
                 {Boolean(project.stats.gpus || project.stats.vm_gpus) && (
                   <Item to={`${base}/gpus`} icon="gpu">GPUs</Item>
                 )}
@@ -185,7 +188,7 @@ export function ProjectShell() {
                 <Item to={`${base}/converge`} icon="merge">VCF 9.1 import & convergence</Item>
                 <Item to={`${base}/findings`} icon="alert" count={project.stats.high_findings}>Health findings</Item>
                 <Item to={`${base}/networking`} icon="network">Networking</Item>
-                {project.settings.vcd_enabled && <Item to={`${base}/vcd`} icon="cloud">VCD tenants</Item>}
+                {project.settings.vcd_enabled && !project.stats.vcd_sites && <Item to={`${base}/vcd`} icon="cloud">VCD tenants</Item>}
                 <div className="nav-section">Plan</div>
                 <Item to={`${base}/roles`} icon="tag">Cluster roles</Item>
                 <Item to={`${base}/sizing`} icon="calc">Sizing</Item>
@@ -215,7 +218,7 @@ export function NeedsData({ children }: { children: ReactNode }) {
     return (
       <div className="page">
         <Empty title="No data in this project yet">
-          <p style={{ marginBottom: 14 }}>Import an RVTools export to start the analysis.</p>
+          <p style={{ marginBottom: 14 }}>Import an RVTools or VEAT Collector export (vCenter or Cloud Director) to start the analysis.</p>
           <Link className="btn primary" to={`/p/${project.id}/sources`}><Icon name="upload" /> Import RVTools</Link>
         </Empty>
       </div>
