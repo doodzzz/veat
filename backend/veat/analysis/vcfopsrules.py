@@ -1,8 +1,9 @@
 """Checks over a VEAT Collector VCF Operations export (the vo_* tables and vcfops.py's derived tables).
 
 Health checks (track ``health``, category "VCF Operations") follow the collector's vcfopsHealth conditions with a
-severity each, using the warning windows of the run (vcfopsMetaData). The version check (``VCFOPS-VERSION-BEHIND``,
-tracks health and vcf) compares every fleet and instance component with the target release's bill of materials.
+severity each, using the warning windows of the run (vcfopsMetaData). The version checks (``VCFOPS-VERSION-BEHIND``
+for components and appliances, ``VCFOPS-ESX-BEHIND`` per cluster for ESX hosts; tracks health and vcf) compare with
+the target release's bill of materials, else with the release number.
 Every row names the VCF instance in the ``datacenter`` column (NULL for fleet-level checks) and leaves the cluster
 empty, so these findings never change a vCenter cluster's VCF 9.1 readiness.
 """
@@ -37,6 +38,7 @@ def build(rule, release: str, pack: dict[str, Any], src: dict[str, str]) -> list
     comp_obj = ("c.source_id, 'vcf_component' AS object_type, c.component AS object, nullif(c.instance, '') AS datacenter, "
                 "NULL AS cluster, NULL AS host")
     inst_obj = "i.source_id, 'vcf_instance' AS object_type, i.instance AS object, i.instance AS datacenter, NULL AS cluster, NULL AS host"
+    int_path = paths.get("integrations", "VCF Operations › Administration › Integrations")
     return [
         R("VCFOPS-CERT-EXPIRED", "VCF certificate expired", "VCF Operations", "critical",
           f"""SELECT {cert_obj},
@@ -102,10 +104,32 @@ def build(rule, release: str, pack: dict[str, Any], src: dict[str, str]) -> list
                      c.component || ': ' || concat_ws('; ', CASE WHEN coalesce(c.status, 'Running') <> 'Running' THEN 'status ' || c.status END,
                                CASE WHEN c.import_status = 'IMPORT_FAILED' THEN 'import failed' END)
                      || coalesce(' (' || c.fqdn || ')', '') AS detail, NULL AS value
-              FROM vo_component c WHERE coalesce(c.status, 'Running') <> 'Running' OR c.import_status = 'IMPORT_FAILED'""",
+              FROM vo_component_x c
+              WHERE c.from_fleet_lcm AND (coalesce(c.status, 'Running') <> 'Running' OR c.import_status = 'IMPORT_FAILED')""",
           "Fleet Lifecycle does not report the component as running (or its import into the fleet failed): the "
           "service it provides is down or unmanaged.",
           f"Check the component in {lc_path} and retry the import or the failed task.", HEALTH),
+        R("VCFOPS-COMPONENT-HEALTH", "VCF component unhealthy in VCF Operations", "VCF Operations", "medium",
+          f"""SELECT {comp_obj},
+                     c.component || ' ' || coalesce(c.fqdn, '') || ': health ' || lower(c.health) || ' in VCF Operations'
+                     || coalesce(' (' || nullif(c.domain, '') || ')', '') AS detail, NULL AS value,
+                     CASE upper(c.health) WHEN 'RED' THEN 'high' WHEN 'ORANGE' THEN 'medium' ELSE 'low' END AS severity
+              FROM vo_component_x c WHERE c.role <> 'host' AND upper(coalesce(c.health, '')) IN ('RED', 'ORANGE', 'YELLOW')""",
+          "VCF Operations rates the component (an appliance such as SDDC Manager, vCenter or NSX Manager, or a fleet "
+          "component) red, orange or yellow: it has active alerts that affect the service it provides.",
+          "Open the component in VCF Operations › Infrastructure Health and clear the alerts behind its health.", HEALTH),
+        R("VCFOPS-HOST-STATE", "ESX host needs attention in VCF Operations", "VCF Operations", "medium",
+          """SELECT source_id, 'vcf_host' AS object_type, fqdn AS object, nullif(instance, '') AS datacenter, NULL AS cluster, fqdn AS host,
+                    'ESX host ' || fqdn || coalesce(' (' || nullif(concat_ws(' / ', nullif(domain, ''), nullif(cluster, '')), '') || ')', '') || ': '
+                    || concat_ws('; ', CASE WHEN lower(coalesce(status, '')) NOT LIKE 'connected%' AND nullif(status, '') IS NOT NULL THEN status END,
+                                 CASE WHEN status ILIKE '%inmaintenance%' THEN 'in maintenance mode' END,
+                                 CASE WHEN upper(coalesce(health, '')) IN ('RED', 'ORANGE') THEN 'health ' || lower(health) END) AS detail,
+                    NULL AS value,
+                    CASE WHEN state = 'bad' THEN 'high' WHEN upper(coalesce(health, '')) = 'ORANGE' THEN 'medium' ELSE 'low' END AS severity
+             FROM vo_component_x WHERE role = 'host' AND state <> 'ok'""",
+          "An ESX host of a VCF domain is disconnected, in maintenance mode, or red or orange in VCF Operations: it adds "
+          "no capacity, and lifecycle tasks on its cluster (upgrades, remediation) wait for it.",
+          "Check the host in vCenter; exit maintenance mode once the work on it is done.", HEALTH),
         R("VCFOPS-NODE-STATUS", "VCF component node not running", "VCF Operations", "medium",
           """SELECT source_id, 'vcf_component_node' AS object_type, node AS object, nullif(instance, '') AS datacenter, NULL AS cluster,
                     NULL AS host, component || ' node ' || node || ': status ' || status AS detail, NULL AS value
@@ -193,11 +217,62 @@ def build(rule, release: str, pack: dict[str, Any], src: dict[str, str]) -> list
                      c.component || ' ' || coalesce(c.version, '?') || ' is behind VCF ' || c.target_release
                      || coalesce(' (' || c.bom_version || ')', '') AS detail, NULL AS value,
                      CASE WHEN c.scope = 'Fleet' THEN 'medium' ELSE 'low' END AS severity
-              FROM vo_component_x c WHERE c.behind""",
+              FROM vo_component_x c WHERE c.behind AND c.role <> 'host'""",
           f"The component runs an older version than the bill of materials of VCF {release}, the project's target release. "
           "Fleet components are upgraded first, then each instance.",
           f"Plan the upgrade in {lc_path}. {pack.get('upgrade_order', 'Fleet first, then the instances.')}",
           ("health", "vcf"), readiness="review", reference=ref("upgrade_order")),
+        R("VCFOPS-ESX-BEHIND", f"ESX hosts behind VCF {release}", "VCF Operations", "low",
+          """SELECT source_id, 'vcf_domain' AS object_type, coalesce(nullif(domain, ''), '?') AS object,
+                    nullif(instance, '') AS datacenter, NULL AS cluster, NULL AS host,
+                    count(*) FILTER (WHERE behind) || ' of ' || count(*) || ' ESX host' || CASE WHEN count(*) = 1 THEN '' ELSE 's' END
+                    || CASE WHEN count(DISTINCT cluster) FILTER (WHERE behind) > 1
+                            THEN ' (' || count(DISTINCT cluster) FILTER (WHERE behind) || ' clusters)'
+                            ELSE coalesce(' in ' || any_value(cluster) FILTER (WHERE behind AND cluster IS NOT NULL), '') END
+                    || ' on ' || string_agg(DISTINCT regexp_extract(version, '^[0-9]+(\\.[0-9]+){1,3}'), ', '
+                                            ORDER BY regexp_extract(version, '^[0-9]+(\\.[0-9]+){1,3}')) FILTER (WHERE behind)
+                    || ', behind VCF ' || regexp_extract(any_value(target_release), '^[0-9]+(\\.[0-9]+){0,2}')
+                    || coalesce(' (ESX ' || regexp_extract(any_value(bom_version), '^[0-9]+(\\.[0-9]+){1,3}') || ')', '') AS detail,
+                    count(*) FILTER (WHERE behind) AS value
+             FROM vo_component_x WHERE role = 'host'
+             GROUP BY source_id, instance, domain HAVING count(*) FILTER (WHERE behind) > 0""",
+          f"ESX hosts of a VCF domain run an older version than VCF {release}, the project's target release. They are "
+          "upgraded with their domain, cluster by cluster, after the fleet and the instance's own components.",
+          f"Plan the domain's upgrade in {lc_path}. {pack.get('upgrade_order', 'Fleet first, then the instances.')}",
+          ("health", "vcf"), readiness="review", reference=ref("upgrade_order")),
+        R("VCFOPS-FLEET-ERRORS", "Fleet Lifecycle answered with errors", "VCF Operations", "high",
+          """SELECT source_id, 'vcf_fleet' AS object_type, coalesce(fleet_address, ops_server) AS object, NULL AS datacenter, NULL AS cluster,
+                    NULL AS host, 'Fleet Lifecycle could not answer for '
+                    || coalesce(nullif(array_to_string(regexp_extract_all(fleet_errors, '(?:^|; )([A-Za-z][A-Za-z ]*): ', 1), ', '), ''),
+                                left(fleet_errors, 200)) AS detail, NULL AS value
+             FROM vo_fleet WHERE fleet_errors IS NOT NULL""",
+          "Fleet Lifecycle answered the collector with errors: fleet lifecycle (upgrades, the release list, SDDC Lifecycle "
+          "status and backup settings) is not working, and those parts of the export are empty. Without the release list "
+          "the version checks compare with the release number only.",
+          "Check the VCF Services Runtime and the Fleet Lifecycle service (its database and pods), then collect again.", HEALTH),
+        R("VCFOPS-ADAPTER", "VCF Operations adapter not collecting", "VCF Operations", "medium",
+          """SELECT source_id, 'vcf_adapter' AS object_type, name AS object, nullif(instance, '') AS datacenter, NULL AS cluster, NULL AS host,
+                     coalesce(adapter_type, adapter_kind, 'Adapter') || ' ' || name
+                     || CASE WHEN nullif(target, '') IS NOT NULL AND target <> name THEN ' (' || target || ')' ELSE '' END || ': '
+                     || CASE WHEN problem THEN message ELSE 'last collected ' || (minutes // 1440) || ' day'
+                             || CASE WHEN minutes // 1440 = 1 THEN '' ELSE 's' END || ' before the export' END AS detail,
+                     minutes AS value, CASE WHEN problem THEN 'medium' ELSE 'low' END AS severity
+              FROM vo_adapter_x WHERE problem OR (stale AND coalesce(adapter_kind, '') <> 'VcfAdapter')""",
+          "An adapter instance reports a problem (for example it cannot reach its target) or has not collected for more "
+          "than a day: what it monitors (a vCenter, NSX, the management services) is missing or stale in VCF Operations.",
+          f"Check the adapter's target, credentials and collector in {int_path}.", HEALTH),
+        R("VCFOPS-HEALTH", "VCF instance or domain unhealthy", "VCF Operations", "medium",
+          f"""SELECT {inst_obj}, 'VCF instance ' || i.instance || ': health ' || lower(i.health) || ' in VCF Operations' AS detail, NULL AS value,
+                     CASE upper(i.health) WHEN 'RED' THEN 'high' WHEN 'ORANGE' THEN 'medium' ELSE 'low' END AS severity
+              FROM vo_instance i WHERE upper(coalesce(i.health, '')) IN ('RED', 'ORANGE', 'YELLOW')
+              UNION ALL
+              SELECT d.source_id, 'vcf_domain', d.label, d.instance, NULL, NULL,
+                     coalesce(d.type || ' domain ', 'Domain ') || d.label || ': health ' || lower(d.health) || ' in VCF Operations', NULL,
+                     CASE upper(d.health) WHEN 'RED' THEN 'high' WHEN 'ORANGE' THEN 'medium' ELSE 'low' END
+              FROM vo_domain_x d WHERE d.configured AND upper(coalesce(d.health, '')) IN ('RED', 'ORANGE', 'YELLOW')""",
+          "VCF Operations' Infrastructure Health rates the instance or the domain red, orange or yellow: one of its parts "
+          "(SDDC Manager, vCenter, NSX, vSAN, hosts) has active alerts.",
+          "Open the instance in VCF Operations › Infrastructure Health and work down to the part that sets the health.", HEALTH),
     ]
 
 

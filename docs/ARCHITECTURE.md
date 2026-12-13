@@ -30,7 +30,7 @@
 | `veat/analysis/clouddir.py` | Cloud Director exports (VEAT Collector 1.8): the derived `cd_*_x` tables and the vCenter join, the Cloud Director read models (overview, organizations, one organization with its tenant topology), the provider-wide and per-organization migration checks and verdicts |
 | `veat/analysis/vcfa.py` | One organization's VCF Automation counterpart: mapping, transit gateways, VPCs, subnets, vSphere Namespaces, region quotas, design, gaps and the target graph |
 | `veat/analysis/vcdrules.py` | The `VCD-*` health and `VCFA-*` migration rules over the Cloud Director tables |
-| `veat/analysis/vcfops.py` | VCF Operations exports (VEAT Collector 1.10): the derived `vo_*` tables (the domains' vCenter link, the target release's bill of materials and each component against it, instance and domain roll-ups), the VCF Operations read model and the fleet topology |
+| `veat/analysis/vcfops.py` | VCF Operations exports (VEAT Collector 1.10 and 1.10.1): the derived `vo_*` tables (the domains' vCenter link, the target release's bill of materials and each component, appliance and ESX host against it, adapter instances, instance and domain roll-ups), the VCF Operations read model and the fleet topology |
 | `veat/analysis/vcfopsrules.py` | The `VCFOPS-*` rules over the VCF Operations tables |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
@@ -167,29 +167,43 @@ half-analysed project. A failed import rolls back completely.
 
 ### VCF Operations details (VEAT Collector 1.10+)
 
-- **Import.** The 18 sheets of a VCF Operations export load into `vo_*` tables (`schema.VCFOPS_TABS`, one `ops_server`
-  column each; only vcfopsSite is required). Two vcfopsSite headers carry the run's warning windows ("Certificates
-  expiring within 30 days"): the stager maps any `within <n> days` to the schema's `within N days`.
+- **Import.** The 19 sheets of a VCF Operations export (18 in 1.10.0, without vcfopsAdapterInstance) load into `vo_*`
+  tables (`schema.VCFOPS_TABS`, one `ops_server` column each; only vcfopsSite is required). Two vcfopsSite headers
+  carry the run's warning windows ("Certificates expiring within 30 days"): the stager maps any `within <n> days` to
+  the schema's `within N days`. Headers 1.10.1 renamed keep their 1.10.0 spelling as an alias (`Lifecycle status|Status`,
+  `Adapter instance|VCF integration`), and `Configured domains` (1.10.0 only) stays in the schema, so both layouts load.
 - **Derived tables** (`analysis/vcfops.py`, built with the project's target release): `vo_vc_map` matches every vCenter
   the export names (domains, management vCenters) to a vCenter export in the project (same name, else the same short
-  name); `vo_fleet` (VCF Operations, Fleet Lifecycle, export time and warning windows); `vo_bom` (the target release's
-  component versions from vcfopsReleaseVersion); `vo_component_x` (each component against it: `behind` / `ahead`, by
-  the bill of materials when the type is listed, else by the release number, since VCF 9 components share it);
-  `vo_esx` (ESX hosts per domain from certificates and password accounts); `vo_domain_x` (each domain with its vCenter
-  export, clusters, hosts, VMs); `vo_instance_x` (release from the SDDC Lifecycle component, components behind, domains
-  configured and linked, backup, hours since the integration collected).
+  name); `vo_fleet` (VCF Operations, Fleet Lifecycle and the errors it answered with, export time, warning windows,
+  how many release rows there are); `vo_bom` (the target release's component versions from vcfopsReleaseVersion);
+  `vo_component_x` (each row with its `role`: `component` (Fleet Lifecycle's list and the registered management
+  services), `appliance` (the SDDC Manager, vCenter, NSX Manager and vSAN that Infrastructure Health monitors) or `host`
+  (the ESX hosts of the vCenter adapters, 1.10.1); `bom_type` maps the Infrastructure Health and registered-service
+  types to the release list's types; `behind` / `ahead` by the bill of materials when the type is listed, else by the
+  release number for the types that carry the VCF version (`comparable`; vSAN, Workspace ONE Access and the like are
+  not compared); `state` ok / warn / bad from Fleet Lifecycle's status for its own rows, else from the health VCF
+  Operations gives); `vo_esx` (ESX hosts per domain: VCF Operations' host rows, else the ESX certificates and password
+  accounts of a 1.10.0 export); `vo_adapter_x` (adapter instances with `problem` and `stale`); `vo_domain_x` (each
+  domain with its vCenter export, clusters, hosts, VMs, and the clusters, hosts and ESX versions VCF Operations reports;
+  a VCFDomain without a domains-API state counts as configured); `vo_instance_x` (release from the instance's VCF
+  version, else the SDDC Lifecycle or SDDC Manager version, components and ESX hosts behind, domains configured and
+  linked, adapters reporting a problem, backup, hours since the integration collected).
 - **Fleet topology** (`vcfops.topology`): columns fleet, VCF instances (and fleet components), domains (and instance
   components), clusters and hosts; components and hosts carry `parents` and show when their fleet, instance or cluster
-  is expanded. Clusters and hosts come from the vCenter export of each configured domain. The Topology page shows it as
-  a second tab next to the vSphere map; Explore › VCF Operations holds the tables.
+  is expanded. Clusters and hosts come from the vCenter export of each configured domain, else from the ESX hosts VCF
+  Operations reports (grouped by their cluster). A domain's vCenter, NSX Manager and vSAN appear on the domain (versions
+  in its sub-line, the list in its details), not as instance components. The Topology page shows it as a second tab
+  next to the vSphere map; Explore › VCF Operations holds the tables.
 - **Links into the vCenter views**: `vcfops.vcenter_membership` marks the vCenters that are domains of a VCF instance
   on the convergence page (the "Not already a VCF instance" check fails for both paths); `vcfops.cluster_roles` adds
   the VCF domain to every cluster on Cluster roles and suggests Management for the cluster running the instance's
   SDDC Lifecycle VM (matched by name).
 - **Checks** (`analysis/vcfopsrules.py`, category "VCF Operations"): certificates, passwords, policy compliance,
-  components and nodes, services, Fleet Lifecycle, SDDC Lifecycle, backups, the integration's last collection, domain
-  state and vCenter export coverage (track health), and `VCFOPS-VERSION-BEHIND` (tracks health and vcf, readiness
-  review). The instance goes in `datacenter` (NULL for fleet-level rows) and `cluster` stays empty, so no vCenter
+  components and nodes (`VCFOPS-COMPONENT-STATUS` reads Fleet Lifecycle's status only), component and appliance health,
+  ESX host state, instance and domain health, services, Fleet Lifecycle down or answering with errors, SDDC Lifecycle,
+  backups, the integration's last collection, adapter instances that report a problem or stopped collecting, domain
+  state and vCenter export coverage (track health), and `VCFOPS-VERSION-BEHIND` (components and appliances) and
+  `VCFOPS-ESX-BEHIND` (ESX hosts, one row per domain) (tracks health and vcf, readiness review). The instance goes in `datacenter` (NULL for fleet-level rows) and `cluster` stays empty, so no vCenter
   cluster verdict changes.
 
 ### vSphere Supervisor details
@@ -311,7 +325,8 @@ prefixed with an apostrophe. The presentation alone is `GET …/report-deck.pptx
 message; status is never shown by colour alone (each badge has a glyph). The *Prepared by* line is the
 query-time project setting `report_prepared_by`. With a Cloud Director export the bundle adds eleven CSVs, five
 workbook sheets and two slides (`clouddir.targets` computes every organization's VCF Automation counterpart once); with
-a VCF Operations export, seven CSVs, six workbook sheets and one slide.
+a VCF Operations export, nine CSVs, eight workbook sheets and one slide (the ESX host and adapter CSVs and sheets only
+when the export has them).
 
 ## Extending
 

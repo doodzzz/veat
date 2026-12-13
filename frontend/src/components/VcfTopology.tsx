@@ -24,7 +24,17 @@ export const FACT_LABELS: Record<string, string> = {
   fleet_version: "Fleet Lifecycle version", fleet_target: "Fleet Lifecycle target", available_targets: "Upgrades offered", fleet_up: "Fleet Lifecycle up",
   fleet_address: "Fleet Lifecycle address", cert_warn_days: "Certificate warning (days)", password_warn_days: "Password warning (days)",
   cert_days: "Certificate days left", cert_expires: "Certificate expires", num_cores: "Cores", memory_mib: "Memory",
+  clusters_ops: "Clusters (VCF Operations)", esx_versions_ops: "ESX versions (VCF Operations)", hosts_behind: "ESX hosts behind the target",
+  hosts_attention: "ESX hosts needing attention", vcenter_version: "vCenter version", nsx: "NSX Manager", nsx_version: "NSX version",
+  mgmt_sso: "Management SSO domain", cluster_names: "Clusters", esx_hosts: "ESX hosts", esx_version_list: "ESX versions", vcf_state: "State in VCF",
+  sddc_manager: "SDDC Manager", sddc_uuid: "SDDC Manager UUID", vcf_version: "VCF version", integration_collection: "Integration collection",
+  adapter_problems: "Adapters reporting a problem", adapters_stale: "Adapters not collecting", fleet_errors: "Fleet Lifecycle errors",
+  components_attention: "Components needing attention", clusters: "Clusters (vCenter export)", fqdn: "FQDN", vcenter: "vCenter",
 };
+
+/** Columns of the derived rows that only drive the page (never shown as facts). */
+export const FACT_SKIP = ["kind", "vc_source", "matched_by", "configured", "esx_versions", "detail", "ops_server", "label", "mgmt_vc_source",
+  "appliances", "from_fleet_lcm", "comparable", "bom_type", "state_tone", "release_rows", "esx_hosts", "esx_versions_ops"];
 
 function NodeDrawer({ node, pid, onClose }: { node: GNode; pid: string; onClose: () => void }) {
   const r = node.detail ?? {};
@@ -34,24 +44,36 @@ function NodeDrawer({ node, pid, onClose }: { node: GNode; pid: string; onClose:
       <div className="stack" style={{ gap: 14 }}>
         {kind === "domain" && !r.configured && <Banner kind="warn">This domain is {String(r.state ?? "").toLowerCase()} in VCF Operations.</Banner>}
         {kind === "domain" && r.configured && r.vc_source == null && (
-          <Banner>No vCenter export of {r.vcenter} in this project: import it (VEAT Collector) to see the domain's clusters and hosts.</Banner>
+          <Banner>No vCenter export of {r.vcenter} in this project{r.esx_ops ? <>: the clusters and hosts shown come from VCF Operations. Import the vCenter export (VEAT Collector) for its VMs, capacity and VCF 9.1 readiness.</> : <>: import it (VEAT Collector) to see the domain's clusters and hosts.</>}</Banner>
         )}
+        {kind === "domain" && Array.isArray(r.appliances) && r.appliances.length > 0 && (
+          <table className="t"><thead><tr><th>Appliance</th><th>Version</th><th>Health</th></tr></thead>
+            <tbody>{(r.appliances as Record<string, unknown>[]).map((a, i) => (
+              <tr key={i}><td><b>{String(a.component)}</b>{a.fqdn ? <span className="muted"> · {String(a.fqdn)}</span> : null}</td>
+                <td className="nowrap">{String(a.version ?? "–").match(/^\d+(\.\d+){0,3}/)?.[0] ?? "–"}{a.behind ? <> <Badge status="medium" text="behind" /></> : null}</td>
+                <td>{a.health ? <Badge status={({ GREEN: "ready", YELLOW: "medium", ORANGE: "high", RED: "critical" } as Record<string, string>)[String(a.health)] ?? "na"} text={String(a.health)} /> : "–"}</td></tr>))}</tbody></table>
+        )}
+        {kind === "fleet" && r.fleet_errors && <Banner kind="warn">Fleet Lifecycle answered with errors: {String(r.fleet_errors)}</Banner>}
         {kind === "domain" && r.vc_source != null && (
           <p>vCenter export <b>{r.vc_export}</b>{r.matched_by === "short name" ? " (matched by its short name)" : ""}: {r.clusters} clusters, {r.hosts_vc} hosts, {r.vms} VMs.</p>
         )}
-        {kind === "cluster" && (
+        {kind === "cluster" && r.source === "VCF Operations" && (
+          <p className="muted">From the ESX hosts VCF Operations reports for domain {String(r.domain)}; no vCenter export of the domain in this project.</p>
+        )}
+        {kind === "cluster" && r.source !== "VCF Operations" && (
           <p><Link to={`/p/${pid}/clusters/${r.source_id}/${encodeURIComponent(String(r.cluster))}`}>Open the cluster <Icon name="external" size={12} /></Link>
             {r.verdict ? <> · VCF 9.1 readiness <Badge status={r.verdict} /></> : null}</p>
         )}
         {kind === "component" && r.behind && <Banner kind="warn">Behind the target: {r.bom_version ?? `VCF ${r.target_release}`}.</Banner>}
-        <Facts row={r} skip={["kind", "vc_source", "matched_by", "configured", "esx_versions", "detail", "ops_server", "label", "mgmt_vc_source"]} labels={FACT_LABELS} />
+        {kind === "host" && r.behind && <Banner kind="warn">Behind the target: {String(r.bom_version ?? `VCF ${r.target_release}`)}.</Banner>}
+        <Facts row={r} skip={FACT_SKIP} labels={FACT_LABELS} />
       </div>
     </Drawer>
   );
 }
 
 /** The VCF fleet as a tiered diagram: fleet → instances → domains → clusters → hosts (clusters and hosts from the
- * domains' vCenter exports), with fleet and instance components on demand. */
+ * domains' vCenter exports, else from the ESX hosts VCF Operations reports), with fleet and instance components on demand. */
 export function VcfTopology() {
   const pid = usePid();
   const { data, error, isLoading } = useView<FleetGraph>("vcf-operations/topology");
@@ -73,7 +95,7 @@ export function VcfTopology() {
     ex.set(next);
   };
   return (
-    <Card title="VCF fleet" hint={<>From VCF Operations: {c.instance ?? 0} instances, {c.domain ?? 0} domains, {c.component ?? 0} components; clusters and hosts from the domains' vCenter exports ({c.cluster ?? 0} clusters, {c.host ?? 0} hosts). Hover or select a box to follow its chain.</>}>
+    <Card title="VCF fleet" hint={<>From VCF Operations: {c.instance ?? 0} instances, {c.domain ?? 0} domains, {c.component ?? 0} components; {c.cluster ?? 0} clusters and {c.host ?? 0} hosts from the domains' vCenter exports, else from VCF Operations. Hover or select a box to follow its chain.</>}>
       <div className="stack" style={{ gap: 10 }}>
         <div className="tg-toolbar">
           <button className="btn sm" onClick={showComponents}><Icon name="plus-circle" /> Show components</button>

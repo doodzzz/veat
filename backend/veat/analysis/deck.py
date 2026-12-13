@@ -282,6 +282,10 @@ class Canvas:
     def bars(self, s: Any, x: float, y: float, w: float, h: float, cats: list[str], series: list[tuple[str, list[float]]], *,
              horizontal: bool = True, colors: list[RGBColor] | None = None, point_colors: list[RGBColor] | None = None,
              fmt: str = "#,##0", legend: bool = False) -> Any:
+        if not cats:
+            # nothing to chart (a project with no vCenter export, say): a note instead of an empty chart
+            self.text(s, x + 0.1, y + 0.1, w - 0.2, 0.4, ["No data in this project."], size=11, color=MUTED)
+            return None
         cd = CategoryChartData(number_format=fmt)
         cd.categories = [clip(c, 28) for c in cats]
         for name, vals in series:
@@ -865,11 +869,14 @@ def _vcfops(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
              + (f", {num(expired)} credential{'s' if expired != 1 else ''} expired" if expired else ""))
     sl = c.slide(title, "Current state · VCF Operations",
                  notes="From the VEAT Collector VCF Operations export (VCF Operations 9.1 or later, read only). Versions are compared with the "
-                       f"bill of materials of VCF {target} that Fleet Lifecycle lists; certificates and passwords use the export's warning windows. "
-                       "Domains are matched to the vCenter exports by name.")
+                       f"bill of materials of VCF {target} that Fleet Lifecycle lists"
+                       + (" (Fleet Lifecycle gave no release list, so with the release number)" if s.get("no_release_list") else "")
+                       + "; certificates and passwords use the export's warning windows. Domains are matched to the vCenter exports by name; "
+                       "ESX hosts come from VCF Operations.")
     cards = [(num(s["instances"]), "VCF instances", f"{plural(s['domains_configured'], 'domain')} configured · {num(s['mgmt_domains'])} management", None),
              (f"{num(s['domains_linked'])}/{num(s['domains_configured'])}", "Domains with a vCenter export",
-              f"{plural(s['clusters'] or 0, 'cluster')} · {plural(s['hosts_vc'] or 0, 'host')}", None),
+              f"{plural(s['clusters'] or 0, 'cluster')} · {plural(s['hosts_vc'] or 0, 'host')}" if s["domains_linked"] else
+              f"{plural(s.get('clusters_ops') or 0, 'cluster')} · {plural(s.get('hosts') or s.get('esx_ops') or 0, 'ESX host')} in VCF Operations", None),
              (num(s["components_behind"]), f"Behind VCF {target}", f"of {plural(s['components'], 'component')} · VCF Operations {fl.get('version') or '?'}",
               "warn" if s["components_behind"] else "good"),
              (num(expired), "Expired certificates and passwords",
@@ -877,7 +884,7 @@ def _vcfops(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
     for i, (v, cap_, foot, t_) in enumerate(cards):
         c.stat(sl, LEFT, TOP + i * 1.32, 3.3, 1.2, v, cap_, foot, t_)
     c.text(sl, 4.2, TOP, W - RIGHT - 4.2, 0.3, ["VCF instances"], size=13, bold=True, color=INK)
-    rows_ = [[clip(i["instance"], 18), clip(str(i["release"] or "?"), 10), clip(str(i["status"] or "–"), 10),
+    rows_ = [[clip(i["instance"], 18), clip(str(i["release"] or "?"), 10), clip(str(i["status"] or (i.get("health") or "–").title()), 10),
               f"{i['domains_configured']} / {i['domains']}", f"{i['components_behind']} / {i['components']}",
               clip("Off" if i["full_backup"] == "Off" else str(i["full_backup"] or "–"), 22)] for i in vo["instances"][:6]]
     c.table(sl, 4.2, TOP + 0.4, [("Instance", 2.0, "l"), ("Release", 1.15, "l"), ("Status", 1.25, "l"), ("Domains", 1.1, "c"),

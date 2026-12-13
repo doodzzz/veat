@@ -1564,11 +1564,16 @@ fleet_target; s; Fleet Lifecycle target version
 available_targets; s; Available target versions
 fleet_up; b; Fleet Lifecycle up
 fleet_address; s; Fleet Lifecycle address
+fleet_errors; s; Fleet Lifecycle errors
+integrations; i; VCF integrations
+adapters; i; Adapter instances
+adapter_problems; i; Adapter instances reporting a problem
 instances; i; VCF instances
 domains; i; Domains
 fleet_components; i; Fleet components
 instance_components; i; Instance components
 mgmt_services; i; Management services
+esx_hosts; i; ESX hosts
 certificates; i; Certificates
 certs_expired; i; Expired certificates
 certs_expiring; i; Certificates expiring within N days
@@ -1586,28 +1591,35 @@ started; t; Started
 uptime_hours; f; Uptime (hours)
 started_by; s; Started by
 """),
+    # 1.10.1 keys instances by SDDC Manager and renamed Status to Lifecycle status; Configured domains is 1.10.0 only.
     _ops("vcfopsInstance", "vo_instance", """
 instance; s; Instance
+sddc_manager; s; SDDC Manager
+sddc_uuid; s; SDDC Manager UUID
+vcf_version; s; VCF version
+health; s; Health
+mgmt_vcenter; s; Management vCenter
+domains; i; Domains
+workload_domains; i; Workload domains
+runtime; s; VCF Services Runtime
+integration; s; VCF integration
+integration_collection; s; Integration collection
+integration_message; s; Integration message
+last_collected; t; Last collected
+resources_collected; i; Resources collected
 is_primary; b; Primary
 sddc_group; s; SDDC group
 sddc_group_fqdn; s; SDDC group FQDN
 sddc_lcm; s; SDDC Lifecycle
-mgmt_vcenter; s; Management vCenter
-runtime; s; VCF Services Runtime
 depot; s; Software depot
-status; s; Status
-domains; i; Domains
-configured_domains; i; Configured domains
+status; s; Lifecycle status|Status
 full_backup; s; Full backup
 incremental_backup; s; Incremental backup
 backup_retention; s; Backup retention
 backup_storage; s; Backup storage
-integration; s; VCF integration
-integration_message; s; Integration message
-last_collected; t; Last collected
-resources_collected; i; Resources collected
 group_cert_expires; t; SDDC group certificate expires
 depot_cert_expires; t; Software depot certificate expires
+configured_domains; i; Configured domains
 """),
     _ops("vcfopsDomain", "vo_domain", """
 instance; s; Instance
@@ -1615,8 +1627,18 @@ domain; s; Domain
 type; s; Type
 domain_id; s; Domain ID
 vcenter; s; vCenter
+nsx; s; NSX Manager
+vcenter_version; s; vCenter version
+nsx_version; s; NSX version
+principal_storage; s; Principal storage
+mgmt_sso; b; Management SSO domain
+cluster_names; s; Clusters
+esx_hosts; i; ESX hosts
+esx_version_list; s; ESX versions
+vcf_state; s; State in VCF
 state; s; State in VCF Operations
 health; s; Health
+collection_status; s; Collection status
 certificates; i; Certificates
 certs_bad; i; Certificates expired or expiring
 passwords; i; Password accounts
@@ -1625,6 +1647,8 @@ pw_bad; i; Passwords expired or expiring
     _ops("vcfopsComponent", "vo_component", """
 scope; s; Scope
 instance; s; Instance
+domain; s; Domain
+cluster; s; Cluster
 component; s; Component
 version; s; Version
 type; s; Type
@@ -1632,6 +1656,7 @@ deployment; s; Deployment
 size; s; Size
 fqdn; s; FQDN
 status; s; Status
+health; s; Health
 nodes; i; Nodes
 vcenter; s; vCenter
 runtime; s; VCF Services Runtime
@@ -1640,6 +1665,7 @@ import_status; s; Import status
 cert_expires; t; Certificate expires
 cert_days; i; Certificate days left
 component_id; s; Component ID
+source; s; Source
 """),
     _ops("vcfopsComponentNode", "vo_component_node", """
 component; s; Component
@@ -1658,14 +1684,19 @@ instance; s; Instance
 service; s; Service
 version; s; Version
 type; s; Type
-status; s; Status
-fqdn; s; FQDN
 runtime; s; VCF Services Runtime
+cluster_type; s; Cluster type
+health; s; Health
+collection_status; s; Collection status
+status; s; Status
+parts; s; Parts
+fqdn; s; FQDN
 registered; b; Registered in VCF Operations
 endpoint; s; Endpoint
 cert_subject; s; Certificate subject
 cert_expires; t; Certificate expires
 cert_days; i; Certificate days left
+source; s; Source
 """),
     _ops("vcfopsReleaseVersion", "vo_release", """
 release; s; VCF release
@@ -1770,6 +1801,20 @@ clustered; b; Clustered
 current; s; Current constraints
 desired; s; Desired constraints
 """),
+    _ops("vcfopsAdapterInstance", "vo_adapter", """
+adapter_type; s; Adapter type
+name; s; Name
+target; s; Target
+instance; s; Instance
+collector; s; Collector
+last_collected; t; Last collected
+minutes_since; i; Minutes since collection
+resources; i; Resources collected
+metrics; i; Metrics collected
+message; s; Message
+adapter_kind; s; Adapter kind
+adapter_id; s; ID
+"""),
     _ops("vcfopsInventory", "vo_inventory", """
 resource_kind; s; Resource kind
 name; s; Name
@@ -1777,7 +1822,7 @@ health; s; Health
 health_score; f; Health score
 state; s; State
 collection_status; s; Collection status
-integration; s; VCF integration
+integration; s; Adapter instance|VCF integration
 identifiers; s; Identifiers
 adapter_kind; s; Adapter kind
 created; t; Created

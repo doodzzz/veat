@@ -15,7 +15,7 @@ from . import settings as settings_mod
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 9
+ENGINE_VERSION = 10
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (

@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.12.1
+
+**Matches VEAT Collector 1.10.1: VCF Operations exports built from VCF Operations' own inventory**
+
+VEAT Collector 1.10.1 was matched to a real VCF Operations 9.1.1. Its VCF Operations workbook changed: VEAT 1.12.0
+imported it without an error but lost columns, missed one sheet and miscounted. This release reads it in full; 1.10.0
+workbooks still import.
+
+* **Import**: the 19th sheet, `vcfopsAdapterInstance` (what VCF Operations monitors and whether each adapter collects),
+  and the new columns: Fleet Lifecycle errors, adapter and ESX host counts (vcfopsSite); SDDC Manager, its UUID, VCF
+  version, health, workload domains and integration collection (vcfopsInstance); NSX Manager, vCenter and NSX versions,
+  principal storage, management SSO domain, clusters, ESX hosts and versions, state in VCF, collection status
+  (vcfopsDomain); domain, cluster, health and source (vcfopsComponent); cluster type, health, collection status, parts
+  and source (vcfopsMgmtService). Renamed headers keep their 1.10.0 spelling as an alias: `Lifecycle status` (was
+  `Status`, so the SDDC Lifecycle check fired on neither), `Adapter instance` (was `VCF integration`).
+* **Components, appliances and ESX hosts**: 1.10.1 lists the SDDC Manager, vCenter, NSX Manager and vSAN that
+  Infrastructure Health monitors and every ESX host among the components. VEAT now tells them apart: component counts,
+  "components behind" and the fleet topology no longer include the hosts, a domain's appliances show on the domain, and
+  only Fleet Lifecycle's own status counts as "not running" (1.12.0 would have flagged every host and appliance).
+* **Versions without Fleet Lifecycle**: when Fleet Lifecycle gives no release list, appliances and components are
+  compared with the release number only if they carry the VCF version (vSAN and products with their own numbering are
+  not compared); appliances use the release list's vCenter, NSX and SDDC Manager entries when there is one. The
+  instance's release comes from its VCF version. ESX hosts are compared too, one finding per domain.
+* **Fleet topology**: without a vCenter export of a domain, its clusters and hosts come from the ESX hosts VCF
+  Operations reports (coloured by their state and health); the domain shows its vCenter and NSX versions; the fleet
+  shows Fleet Lifecycle errors.
+* **Rules**: six new `VCFOPS-*` checks: component and appliance health, ESX host state (disconnected, maintenance, red
+  or orange), instance and domain health, Fleet Lifecycle answering with errors, adapter instances that report a
+  problem or stopped collecting, ESX hosts behind the target release (also a VCF 9.1 readiness review item). 171 rules
+  in all, 76 automated readiness checks.
+* **Explore › VCF Operations**: health and SDDC Manager per instance, versions and ESX hosts per domain, an ESX hosts
+  view and a health column for components and management services, an Adapters & inventory tab, and a banner when
+  Fleet Lifecycle answered with errors. **Inventory**: the adapter instances grid. **Reports**: ESX host and adapter
+  CSVs and workbook sheets, the new columns, and the slide counts hosts from VCF Operations.
+* `scripts/gen_rvtools.py --vcfops` writes the 1.10.1 layout (header for header what the collector writes), and
+  `vcfops_lab_book()` a workbook shaped like the real lab (Fleet Lifecycle failing, one instance, one management
+  domain). Checked against a replay of that lab's answers through the VEAT Collector 1.10.1 binary.
+* A VEAT Collector 1.10.1 export that VEAT 1.12.0 imported lacks those columns (1.12.0 dropped them at import): the VCF
+  Operations page says so and asks to import it again.
+* Fix: a project with only a VCF Operations or Cloud Director export (no vCenter export) builds its reporting bundle and
+  presentation again; an empty chart on the estate slides failed them.
+* Engine 10 (projects are re-analysed when opened). 266 tests.
+
 ## 1.12.0
 
 **VCF Operations exports as a data source, the VCF fleet topology, and versions against the target release**

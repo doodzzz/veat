@@ -1736,23 +1736,34 @@ def vcd_book(path: str, *, seed: int, vcenter: str, vc_uuid: str, orgs: list[dic
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# VCF Operations (VEAT Collector 1.10 `--source vcfops`): a VCF 9 fleet managed from VCF Operations 9.1.1, with
+# VCF Operations (VEAT Collector 1.10.1 `--source vcfops`): a VCF 9 fleet managed from VCF Operations 9.1.1, with
 # two instances. ruh-vcf01 (VCF 9.0.1) has the demo vCenter as its management domain, one configured workload
 # domain whose vCenter is not in the demo, and one domain not configured in VCF Operations; jed-vcf01 (VCF 9.1.0)
 # is degraded, has no full backup and a stale integration, and one removed domain. Planted: Log Management behind
 # the fleet, an import that failed, a collector service warning, a node not running, a depot certificate expiring,
-# an expired ESX certificate, a failed auto renewal, expired and expiring passwords, a non-compliant policy group.
+# an expired ESX certificate, a failed auto renewal, expired and expiring passwords, a non-compliant policy group;
+# since 1.10.1 also the appliances and ESX hosts VCF Operations monitors (an orange NSX Manager, a red host, a host in
+# maintenance mode) and the adapter instances (one that cannot reach its target).
+
+# What VEAT Collector 1.10.1 no longer writes (VEAT still reads it from 1.10.0 workbooks).
+VCFOPS_LEGACY = {"vcfopsInstance": ("configured_domains",)}
+# ESX and vCenter builds of the VCF releases.
+VCF_VC_ESX = {"9.1.2.0": ("9.1.2.0.25946533", "9.1.2.0.25946735"), "9.1.1.0": ("9.1.1.0.25714466", "9.1.1.0.25714478"),
+              "9.1.0.0": ("9.1.0.0.25370914", "9.1.0.0.25370933"), "9.0.1.0": ("9.0.1.0.24957454", "9.0.1.0.24962180")}
+VCF_NSX = {"9.1.2.0": "9.1.2.0.25941190", "9.1.1.0": "9.1.1.0.25691509", "9.1.0.0": "9.1.0.0.25361102", "9.0.1.0": "9.0.1.0.24953718"}
 
 class SchemaBook:
     """A collector workbook whose sheets and headers come from VEAT's own schema (identical to the collector's)."""
 
-    def __init__(self, path: str, tabs, server_col: str, server: str, label=lambda h: h):
+    def __init__(self, path: str, tabs, server_col: str, server: str, label=lambda h: h, legacy: dict | None = None):
+        """``legacy``: sheet -> column names VEAT still reads from older collectors but the current one no longer writes."""
         self.server, self.server_col, self.label = server, server_col, label
         self.b = Book(path)
         self.cols: dict[str, list] = {}
         for t in tabs:
-            self.b.sheet(t.sheet, [label(c.label) for c in t.columns])
-            self.cols[t.sheet] = t.columns
+            cols = tuple(c for c in t.columns if c.name not in (legacy or {}).get(t.sheet, ()))
+            self.b.sheet(t.sheet, [label(c.label) for c in cols])
+            self.cols[t.sheet] = cols
         self.n: dict[str, int] = {}
 
     def add(self, sheet: str, **kw):
@@ -1778,7 +1789,7 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
     CERT_WARN, PW_WARN = 30, 14
     # The collector writes the run's warning windows into two vcfopsSite headers.
     ob = SchemaBook(path, VCFOPS_TABS, "ops_server", ops, label=lambda h: h.replace("Certificates expiring within N days", f"Certificates expiring within {CERT_WARN} days")
-                    .replace("Passwords expiring within N days", f"Passwords expiring within {PW_WARN} days"))
+                    .replace("Passwords expiring within N days", f"Passwords expiring within {PW_WARN} days"), legacy=VCFOPS_LEGACY)
     at = NOW + timedelta(minutes=12)
     BUILD = {"9.0.1.0": "24962180", "9.1.0.0": "25370933", "9.1.1.0": "25714478", "9.1.2.0": "25946540"}
     ver = lambda v: f"{v}.{BUILD[v]}"  # noqa: E731
@@ -1795,6 +1806,12 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
     ]
     # domains: (instance, name, vcenter, state, health, hosts)
     mgmt_hosts = [h["name"] for h in hosts if h.get("cluster")]
+    # host -> (cluster, ESX version as VCF Operations reports it)
+    host_info = {h["name"]: (h["cluster"], f"{h['ver']}.0.{h['build']}") for h in hosts if h.get("cluster")}
+    for i in range(1, 9):
+        host_info[f"ruh-w01-esx{i:02d}.corp.example"] = ("ruh-w01-cl01" if i <= 4 else "ruh-w01-cl02", VCF_VC_ESX["9.0.1.0"][1])
+    for i in range(1, 5):
+        host_info[f"jed-m01-esx{i:02d}.corp.example"] = ("jed-m01-cl01", VCF_VC_ESX["9.1.0.0"][1])
     domains = [
         dict(inst="ruh-vcf01", name="ruh-m01", vc=vcenter, state="Configured", health="GREEN", hosts=mgmt_hosts, nsx="ruh-nsxmgr"),
         dict(inst="ruh-vcf01", name="ruh-w01", vc="vcsa-w01.corp.example", state="Configured", health="YELLOW",
@@ -1894,7 +1911,7 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
         comps.append(dict(scope=scope, instance=inst, component=name, version=ver(version), type=typ, deployment=deployment, size=size,
                           fqdn=fqdn, status=status, nodes=nodes, vcenter=vc or vcenter, runtime=runtime, runtime_type=rtype,
                           import_status=imp, cert_expires=at + timedelta(days=cert_days) if cert_days is not None else "",
-                          cert_days=cert_days if cert_days is not None else "", component_id=cid, _nodes=[]))
+                          cert_days=cert_days if cert_days is not None else "", component_id=cid, source="Fleet Lifecycle", _nodes=[]))
         return comps[-1]
     VSP, OVA = "VCF Services Runtime", "Appliance"
     c = comp("Fleet", "", "VCF Operations", "OPS", "9.1.1.0", OVA, "medium", ops, nodes=3, cert_days=300)
@@ -1933,14 +1950,49 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
         if not cc["_nodes"]:
             cc["_nodes"] = [(f"{cc['fqdn'].split('.')[0]}-n{i}", "NODE", "Running") for i in range(1, cc["nodes"] + 1)]
         cc["nodes"] = len(cc["_nodes"])
+    # what VCF Operations monitors besides Fleet Lifecycle's list: the instance's appliances (Infrastructure Health) and
+    # the ESX hosts of the vCenter adapters
+    apps: list[dict] = []
+    IH = "VCF Operations (Infrastructure Health)"
+    for inst in instances:
+        apps.append(dict(scope="Instance", instance=inst["name"], component="SDDC Manager", version=ver(inst["release"]), type="SDDC_MANAGER_APP",
+                         fqdn=inst["lcm"], status="Data receiving", health="GREEN", source=IH))
+    for dm in domains:
+        if dm["state"] != "Configured":
+            continue
+        rel = next(i for i in instances if i["name"] == dm["inst"])["release"]
+        dm["release"] = rel
+        for name, typ, fq, v, hc in (("vCenter", "VC_APP", dm["vc"], VCF_VC_ESX[rel][0], "GREEN"),
+                                     ("NSX Manager", "NSX_T_APP", f"{dm['nsx']}.corp.example", VCF_NSX[rel], "ORANGE" if dm["name"] == "ruh-w01" else "GREEN"),
+                                     ("vSAN", "VSAN_APP", dm["vc"], "", "GREEN")):
+            apps.append(dict(scope="Instance", instance=dm["inst"], domain=dm["name"], component=name, version=v, type=typ, fqdn=fq,
+                             status="Data receiving", health=hc, source=IH))
+    esx_rows: list[dict] = []
+    for dm in domains:
+        for i, h in enumerate(dm["hosts"]):
+            cl, v = host_info[h]
+            state = "connected, Powered On"
+            health = "GREEN"
+            if dm["name"] == "ruh-w01" and i == 2:
+                health = "RED"
+            if dm["name"] == "jed-m01" and i == 3:
+                state = "connected, inMaintenance, Powered On"
+            esx_rows.append(dict(scope="Instance", instance=dm["inst"], domain=dm["name"], cluster=cl, component="ESX", version=v,
+                                 type="HostSystem", fqdn=h, status=state, health=health, vcenter=dm["vc"], source="VCF Operations (vCenter adapter)"))
+    for dm in domains:
+        hs = [esx_rows[k] for k in range(len(esx_rows)) if esx_rows[k]["domain"] == dm["name"] and dm["name"]]
+        dm["clusters"] = ", ".join(sorted({x["cluster"] for x in hs}))
+        dm["esx_versions"] = ", ".join(sorted({x["version"] for x in hs}))
 
     # ---------------------------------------------------------------- sheets
     nodes_n = sum(len(cc["_nodes"]) for cc in comps)
     svc = [cc for cc in comps if cc["deployment"] == VSP]
+    adapters = vcfops_adapters(instances, domains, at)
     ob.add("vcfopsSite", version="9.1.1.0", node_status="ONLINE", fleet_version="9.1.1.0", fleet_target="", available_targets="9.1.2.0",
-           fleet_up=True, fleet_address="fleet-lcm01.corp.example", instances=len(instances), domains=len(domains),
-           fleet_components=sum(1 for cc in comps if cc["scope"] == "Fleet"), instance_components=sum(1 for cc in comps if cc["scope"] == "Instance"),
-           mgmt_services=len(svc) + 1, certificates=len(certs), certs_expired=sum(1 for c in certs if c["days"] < 0),
+           fleet_up=True, fleet_address="fleet-lcm01.corp.example", integrations=len(instances), adapters=len(adapters),
+           adapter_problems=sum(1 for a in adapters if a["message"]), instances=len(instances), domains=len(domains),
+           fleet_components=sum(1 for cc in comps if cc["scope"] == "Fleet"), instance_components=sum(1 for cc in comps if cc["scope"] == "Instance") + len(apps),
+           mgmt_services=len(svc) + 1, esx_hosts=len(esx_rows), certificates=len(certs), certs_expired=sum(1 for c in certs if c["days"] < 0),
            certs_expiring=sum(1 for c in certs if 0 <= c["days"] <= CERT_WARN), passwords=len(pws),
            pw_expired=sum(1 for p in pws if p["expiry_state"] == "Expired"), pw_expiring=sum(1 for p in pws if p["expiry_state"] == "Expiring"),
            policies=3, roles="Administrator")
@@ -1950,39 +2002,46 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
                uptime_hours=round(11 * 24 + 3, 1), started_by="SYSTEM")
     for inst in instances:
         ds = [dm for dm in domains if dm["inst"] == inst["name"]]
-        ob.add("vcfopsInstance", instance=inst["name"], is_primary=inst["primary"], sddc_group=inst["group"],
+        ob.add("vcfopsInstance", instance=inst["name"], sddc_manager=inst["lcm"], sddc_uuid=uid(), vcf_version=ver(inst["release"]),
+               health="GREEN" if inst["status"] == "HEALTHY" else "YELLOW", is_primary=inst["primary"], sddc_group=inst["group"],
                sddc_group_fqdn=f"{inst['group'].lower()}-sddc-group.corp.example", sddc_lcm=inst["lcm"], mgmt_vcenter=inst["vc"],
                runtime=f"{inst['runtime']} (management)", depot=inst["depot"], status=inst["status"], domains=len(ds),
-               configured_domains=sum(1 for dm in ds if dm["state"] == "Configured"), full_backup=inst["full"],
+               workload_domains=sum(1 for dm in ds if dm["type"] == "Workload"), integration_collection="Data receiving", full_backup=inst["full"],
                incremental_backup=inst["inc"], backup_retention=inst["ret"], backup_storage=inst["storage"],
                integration=inst["integration"], integration_message=inst["msg"], last_collected=inst["collected"],
                resources_collected=sum(len(dm["hosts"]) + 3 for dm in ds) + 4,
                group_cert_expires=at + timedelta(days=inst["group_cert"]),
                depot_cert_expires=at + timedelta(days=inst["depot_cert"]) if inst["depot_cert"] is not None else "")
     for dm in domains:
+        conf = dm["state"] == "Configured"
         ob.add("vcfopsDomain", instance=dm["inst"], domain=dm["name"], type=dm["type"], domain_id=dm["id"], vcenter=dm["vc"],
-               state=dm["state"], health=dm["health"], certificates=dm["certs"], certs_bad=dm["certs_bad"], passwords=dm["pws"],
-               pw_bad=dm["pws_bad"])
-    for cc in comps:
+               nsx=f"{dm['nsx']}.corp.example" if dm["nsx"] else "", vcenter_version=VCF_VC_ESX[dm["release"]][0] if conf else "",
+               nsx_version=VCF_NSX[dm["release"]] if conf else "", principal_storage="vSAN" if conf else "",
+               mgmt_sso=(dm["type"] == "Management") if conf else "", cluster_names=dm["clusters"],
+               esx_hosts=len(dm["hosts"]) if conf else "", esx_version_list=dm["esx_versions"], vcf_state="ACTIVE" if conf else "",
+               state=dm["state"], health=dm["health"], collection_status="Data receiving" if conf else "",
+               certificates=dm["certs"], certs_bad=dm["certs_bad"], passwords=dm["pws"], pw_bad=dm["pws_bad"])
+    for cc in comps + apps + esx_rows:
         ob.add("vcfopsComponent", **{k: v for k, v in cc.items() if not k.startswith("_")})
-        for nname, ntype, nst in cc["_nodes"]:
+        for nname, ntype, nst in cc.get("_nodes", ()):
             ob.add("vcfopsComponentNode", component=cc["component"], node=nname, instance=cc["instance"], node_type=ntype,
                    fqdn=f"{nname}.corp.example", ip=f"10.20.40.{10 + ob.n.get('vcfopsComponentNode', 0)}", version=cc["version"],
                    size=cc["size"], status=nst)
     for cc in svc:
         ob.add("vcfopsMgmtService", scope=cc["scope"], instance=cc["instance"], service=cc["component"], version=cc["version"],
-               type=cc["type"], status=cc["status"], fqdn=cc["fqdn"], runtime=cc["runtime"], registered=True,
-               endpoint=cc["fqdn"], cert_subject=f"CN={cc['fqdn']}", cert_expires=cc["cert_expires"], cert_days=cc["cert_days"])
+               type=cc["type"], runtime=cc["runtime"], cluster_type="MANAGEMENT", health="GREEN", collection_status="Data receiving",
+               status=cc["status"], parts=f"{cc['type'].lower().replace('_', '-')}-service, {cc['type'].lower().replace('_', '-')}-db",
+               fqdn=cc["fqdn"], registered=True, endpoint=cc["fqdn"], cert_subject=f"CN={cc['fqdn']}", cert_expires=cc["cert_expires"],
+               cert_days=cc["cert_days"], source="VCF Operations (Management Services)")
     ob.add("vcfopsMgmtService", scope="", instance="", service="License Server", version="9.1.1.0", type="LICENSE_SERVER",
            status="", fqdn="license01.corp.example", runtime="", registered=True, endpoint="license01.corp.example:8443/license",
-           cert_subject="CN=license01.corp.example", cert_expires=at + timedelta(days=17), cert_days=17)
+           cert_subject="CN=license01.corp.example", cert_expires=at + timedelta(days=17), cert_days=17, source="VCF Operations (registered service)")
     REL = [("OPS", "VCF Operations", "FLEET_LCM"), ("VCFA", "VCF Automation", "FLEET_LCM"), ("OPS_LOGS", "Log Management", "FLEET_LCM"),
            ("OPS_NETWORKS", "VCF Operations for networks", "FLEET_LCM"), ("VCF_FLEET_LCM", "Fleet Lifecycle", "FLEET_LCM"),
            ("VCF_FLEET_DEPOT", "Software Depot", "FLEET_LCM"), ("SALT_RAAS", "Salt RaaS", "FLEET_LCM"), ("VSP", "VCF Services Runtime", "FLEET_LCM"),
            ("VCF_SDDC_LCM", "SDDC Lifecycle", "SDDC_LCM"), ("SALT", "Salt Master", "SDDC_LCM"), ("VIDB", "VCF Identity Broker", "SDDC_LCM"),
            ("VCENTER", "vCenter", "SDDC_LCM"), ("NSX_T_MANAGER", "NSX", "SDDC_LCM"), ("ESX_HOST", "ESX", "SDDC_LCM")]
-    VC_ESX = {"9.1.2.0": ("9.1.2.0.25946533", "9.1.2.0.25946735"), "9.1.1.0": ("9.1.1.0.25714466", "9.1.1.0.25714478"),
-              "9.1.0.0": ("9.1.0.0.25370914", "9.1.0.0.25370933"), "9.0.1.0": ("9.0.1.0.24957454", "9.0.1.0.24962180")}
+    VC_ESX = VCF_VC_ESX
     for rel in ("9.1.2.0", "9.1.1.0", "9.1.0.0", "9.0.1.0"):
         for typ, pub, by in REL:
             v = VC_ESX[rel][0] if typ == "VCENTER" else VC_ESX[rel][1] if typ == "ESX_HOST" else ver(rel)
@@ -2014,11 +2073,13 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
         ob.add("vcfopsPolicyComponent", component=comp_, resource=res, fqdn=fq, resource_type=typ, compliance=st,
                checked=at - timedelta(hours=6), clustered=False, current="maxDays=90, minLength=12" if st != "COMPLIANT" else "maxDays=90, minLength=15",
                desired="maxDays=90, minLength=15")
+    for a in adapters:
+        ob.add("vcfopsAdapterInstance", **a)
     # the VCF integration's inventory
     for inst in instances:
         ob.add("vcfopsInventory", resource_kind="VCFInstance", name=inst["name"], health="YELLOW" if inst["status"] != "HEALTHY" else "GREEN",
                health_score=50.0 if inst["status"] != "HEALTHY" else 100.0, state="STARTED", collection_status="DATA_RECEIVING",
-               integration=inst["integration"], identifiers=f"SddcManagerFqdn={inst['lcm']}", adapter_kind="VcfAdapter",
+               integration=inst["integration"], identifiers=f"SDDCManager_Hostname={inst['lcm']}", adapter_kind="VcfAdapter",
                created=at - timedelta(days=150))
     for dm in domains:
         if not dm["name"]:
@@ -2040,7 +2101,11 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
             ("VCF Operations for networks collector", "Component", "", "status Unknown"),
             ("VCF Operations for networks collector", "Component", "", "import failed"),
             ("jed-vidb01-n3", "Component node", "jed-vcf01", "VCF Identity Broker: status Degraded"),
-            ("License Server", "Management service certificate", "", "certificate expires in 17 days")]:
+            ("License Server", "Management service certificate", "", "certificate expires in 17 days"),
+            ("jed-metrics01.corp.example", "Adapter instance", "jed-vcf01", "Real-time Metrics Adapter: Unable to connect to real-time metrics component"),
+            ("NSX Manager", "Component", "ruh-vcf01", "health orange in VCF Operations (ruh-w01-nsx.corp.example)"),
+            ("ruh-w01-esx03.corp.example", "ESX host", "ruh-vcf01", "health red in VCF Operations"),
+            ("jed-m01-esx04.corp.example", "ESX host", "jed-vcf01", "in maintenance mode")]:
         ob.add("vcfopsHealth", name=name, kind=kind, instance=inst, message=msg)
     for c in certs:
         if c["days"] <= CERT_WARN:
@@ -2056,12 +2121,157 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
             ob.add("vcfopsHealth", name=p["appliance_fqdn"], kind="Password", instance=p["instance"], message=msg)
     ob.add("vcfopsHealth", name="jed-vcf01", kind="Password policy", instance="", message="non-compliant with policy Fleet default")
     ob.add("vcfopsHealth", name="jed-vcsa-m01.corp.example", kind="Password policy", instance="", message="vCenter: non-compliant")
-    ob.add("vcfopsMetaData", version="9.1.1.0", collector_version="1.10.0", created=at, time_zone="Asia/Riyadh", anonymized=False,
+    ob.add("vcfopsMetaData", version="9.1.1.0", collector_version="1.10.1", created=at, time_zone="Asia/Riyadh", anonymized=False,
            cert_warn_days=CERT_WARN, password_warn_days=PW_WARN)
     ob.close()
-    return {"instances": len(instances), "domains": len(domains), "components": len(comps), "nodes": nodes_n,
-            "certificates": len(certs), "passwords": len(pws)}
+    return {"instances": len(instances), "domains": len(domains), "components": len(comps) + len(apps), "hosts": len(esx_rows),
+            "nodes": nodes_n, "certificates": len(certs), "passwords": len(pws), "adapters": len(adapters)}
 
+
+def vcfops_adapters(instances: list[dict], domains: list[dict], at: datetime) -> list[dict]:
+    """vcfopsAdapterInstance (VEAT Collector 1.10.1): what VCF Operations monitors. jed's VCF integration has not collected
+    for three days, and its Real-time Metrics adapter cannot reach its target."""
+    rows = []
+
+    def add(kind_name, kind, name, target, inst, minutes, msg="", res=40, metrics=2400):
+        rows.append(dict(adapter_type=kind_name, name=name, target=target, instance=inst, collector="vcf-ops01-cp01",
+                         last_collected=at - timedelta(minutes=minutes), minutes_since=minutes, resources=res, metrics=metrics,
+                         message=msg, adapter_kind=kind, adapter_id=str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{kind}:{name}"))))
+    add("VCF Operations Adapter", "vCenter Operations Adapter", "VCF Operations Adapter (vcf-ops01)", "", "", 3, res=60, metrics=9000)
+    add("Infrastructure Health", "VMWARE_INFRA_HEALTH", "Infrastructure Health Adapter (vcf-ops01)", "", "", 4, res=120)
+    for inst in instances:
+        stale = inst["collected"] < at - timedelta(days=1)
+        add("VMware Cloud Foundation", "VcfAdapter", inst["integration"], inst["lcm"], inst["name"],
+            int((at - inst["collected"]).total_seconds() // 60), res=20 if stale else 30)
+        site = inst["name"].split("-")[0]
+        add("VCF Management Services Adapter", "VMSP", inst["runtime"], inst["runtime"], inst["name"], 5, res=50)
+        add("Real-time Metrics Adapter", "VCF_OBS_DATA_PLATFORM", f"{site}-metrics01.corp.example", f"{site}-metrics01.corp.example", inst["name"], 5,
+            msg="Unable to connect to real-time metrics component" if site == "jed" else "", res=0 if site == "jed" else 12)
+    for dm in domains:
+        if dm["state"] != "Configured":
+            continue
+        add("vCenter", "VMWARE", dm["vc"], dm["vc"], dm["inst"], 5, res=400)
+        add("NSX", "NSXTAdapter", f"{dm['nsx']}.corp.example", f"{dm['nsx']}.corp.example", dm["inst"], 5, res=200)
+        add("vSAN Adapter", "VirtualAndPhysicalSANAdapter", f"{dm['vc']} - vSAN", dm["vc"], dm["inst"], 5, res=45)
+    return rows
+
+
+
+def vcfops_lab_book(path: str) -> dict:
+    """A VEAT Collector 1.10.1 VCF Operations workbook shaped like a real VCF Operations 9.1.1 lab (names invented): one
+    instance with only its management domain, Fleet Lifecycle up but failing every read (no release list, no deployed
+    components or SDDC Lifecycle details from it), the instance, domain, appliances, registered services, management
+    services and ESX hosts from VCF Operations' own inventory, adapters that cannot reach their targets, red and
+    orange hosts and appliances, one ESX host without a cluster, and certificate and password samples."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+    from veat.rvtools.schema import VCFOPS_TABS  # noqa: PLC0415
+    ops = "ops-lab.corp.example"
+    ob = SchemaBook(path, VCFOPS_TABS, "ops_server", ops, label=lambda h: h.replace("within N days", "within 30 days" if "Certificates" in h else "within 14 days"),
+                    legacy=VCFOPS_LEGACY)
+    at = NOW + timedelta(minutes=7)
+    inst, sddc, vc, nsx, dom = "lab-vcf01", "lab-sddc.corp.example", "lab-vc01.corp.example", "lab-nsx.corp.example", "lab-m01"
+    rt_m, rt_c, fleet = "lab-runtime.corp.example", "lab-runtime-c.corp.example", "lab-fleet.corp.example"
+    errors = ("versions: HTTP 500 Internal Server Error for service fleet-upgrade-service. (Could not open JPA EntityManager for transaction); "
+              "SDDC lifecycle services: HTTP 500 Internal Server Error for service Fleet Build. (Could not open JPA EntityManager for transaction); "
+              "deployed components: HTTP 500 Unexpected exception occurred while querying components. Cause: Connection refused; "
+              "release versions: HTTP 500 Failed to retrieve release versions.")
+    hosts = [(f"lab-esx{i:02d}.corp.example", cl, hc) for i, (cl, hc) in enumerate(
+        [("lab-m01-cl01", "GREEN"), ("lab-m01-cl01", "RED"), ("lab-m01-cl01", "GREEN"), ("lab-m01-cl01", "GREEN"),
+         ("lab-m01-cl02", "ORANGE"), ("lab-m01-cl02", "ORANGE"), ("lab-m01-cl03", "GREEN"), ("lab-m01-cl03", "RED"), ("", "GREEN")], 1)]
+    esx = "9.1.1.1.25714478"
+    comps = [  # (scope, instance, domain, component, version, type, fqdn, status, health, source)
+        ("Instance", inst, dom, "NSX Manager", "9.1.1.0.25691509", "NSX_T_APP", nsx, "Data receiving", "ORANGE", "VCF Operations (Infrastructure Health)"),
+        ("Instance", inst, "", "SDDC Manager", "9.1.1.0.25713928", "SDDC_MANAGER_APP", sddc, "Data receiving", "GREEN", "VCF Operations (Infrastructure Health)"),
+        ("Instance", inst, dom, "vCenter", "9.1.1.0.25712839", "VC_APP", vc, "Data receiving", "GREEN", "VCF Operations (Infrastructure Health)"),
+        ("Instance", inst, dom, "vSAN", "", "VSAN_APP", vc, "Data receiving", "GREEN", "VCF Operations (Infrastructure Health)"),
+        ("Fleet", "", "", "Fleet Lifecycle", "9.1.1.0.25713934", "VCF_FLEET_LCM", fleet, "", "", "VCF Operations (registered service)"),
+        ("Instance", inst, "", "Real-time Metrics", "9.1.1.0.25679622", "VCF_VODAP", "lab-instance.corp.example", "", "", "VCF Operations (registered service)"),
+        ("Fleet", "", "", "Salt RaaS", "9.1.1.0.25679895", "VCF_SALT_RAAS", fleet, "", "", "VCF Operations (registered service)"),
+        ("Fleet", "", "", "Software Depot", "9.1.1.0.25713941", "VCF_FDS", fleet, "", "", "VCF Operations (registered service)"),
+        ("Fleet", "", "", "VCF Automation", "9.1.1.0.25714559", "VCFA", "lab-vcfa.corp.example", "", "", "VCF Operations (registered service)"),
+        ("Fleet", "", "", "VCF Operations", "9.1.1.0", "ARIA_OPS_APP", ops, "Data receiving", "RED", "VCF Operations (Infrastructure Health)"),
+        ("Fleet", "", "", "VCF Operations for logs", "9.1.1.0.25679624", "VCF_OPS_LI", "lab-logs.corp.example", "", "GREEN", "VCF Operations (registered service)"),
+        ("Fleet", "", "", "VCF Operations for networks", "9.1.1.0.25682214", "VCF_OPS_NI", "10.0.20.13", "", "RED", "VCF Operations (registered service)"),
+        ("Instance", inst, "", "VCF Services Runtime", "9.1.1.0.25714471", "VCF_VSP", rt_m, "", "", "VCF Operations (registered service)"),
+        ("Instance", inst, "", "VCF Services Runtime", "9.1.1.0.25714559", "VCF_VSP", rt_c, "", "", "VCF Operations (registered service)"),
+        ("Instance", inst, "", "VCF Services Runtime identity service", "9.1.1.0.25714471", "VCF_VSP_IS", rt_m, "", "", "VCF Operations (registered service)"),
+        ("Instance", inst, "", "VCF Services Runtime identity service", "9.1.1.0.25714559", "VCF_VSP_IS", rt_c, "", "", "VCF Operations (registered service)"),
+    ]
+    ob.add("vcfopsSite", version="9.1.1.0", node_status="ONLINE", fleet_version="9.1.1.0.25713934", fleet_up=True,
+           fleet_address=f"https://{fleet}/fleet-lcm", fleet_errors=errors, integrations=1, adapters=10, adapter_problems=4, instances=1, domains=1,
+           fleet_components=0, instance_components=0, mgmt_services=16, esx_hosts=len(hosts), certificates=5, certs_expired=0, certs_expiring=0,
+           passwords=5, pw_expired=1, pw_expiring=0, policies=1, roles="Administrator")
+    for name in ("ADMINUI", "ANALYTICS", "API", "CASA", "COLLECTOR", "UI", "WATCHDOG"):
+        ob.add("vcfopsNodeService", service=name, health="OK", started=at - timedelta(days=3), uptime_hours=72.0, started_by="SYSTEM")
+    ob.add("vcfopsInstance", instance=inst, sddc_manager=sddc, sddc_uuid="539cf05c-0000-48e9-a7db-32e7642df088", vcf_version="9.1.1.0.25713928",
+           health="GREEN", mgmt_vcenter=vc, domains=1, workload_domains=0, runtime=f"{rt_m}, {rt_c} (consumption)", integration=inst,
+           integration_collection="Data receiving", last_collected=at - timedelta(minutes=4), resources_collected=3)
+    ob.add("vcfopsDomain", instance=inst, domain=dom, type="Management", domain_id="1577e1ea-95fa-4ad4-ba59-ced62ac77e00", vcenter=vc, nsx=nsx,
+           vcenter_version="9.1.1.0.25712839", nsx_version="9.1.1.0.25691509", principal_storage="vSAN", mgmt_sso=True,
+           cluster_names="lab-m01-cl01, lab-m01-cl02, lab-m01-cl03", esx_hosts=len(hosts), esx_version_list=esx, vcf_state="ACTIVE",
+           state="Configured", health="GREEN", collection_status="Data receiving", certificates=1, certs_bad=0, passwords=4, pw_bad=1)
+    for sc, i_, d_, comp, v, t, fq, st, hc, src in comps:
+        ob.add("vcfopsComponent", scope=sc, instance=i_, domain=d_, component=comp, version=v, type=t, fqdn=fq, status=st, health=hc, source=src)
+    for h, cl, hc in hosts:
+        ob.add("vcfopsComponent", scope="Instance", instance=inst, domain=dom, cluster=cl, component="ESX", version=esx, type="HostSystem", fqdn=h,
+               status="connected, Powered On", health=hc, vcenter=vc, source="VCF Operations (vCenter adapter)")
+    for sc, svc_, t, rt, ctype, reg in (("Fleet", "Fleet Lifecycle", "vcf-fleet-lcm", rt_m, "Management", True), ("Fleet", "Log Management", "ops-logs", rt_m, "Management", False),
+                                        ("Fleet", "Salt RaaS", "salt-raas", rt_m, "Management", True), ("Fleet", "Software Depot", "vcf-fleet-depot", rt_m, "Management", True),
+                                        ("Instance", "Real-time Metrics", "vcf-obs-data-platform", rt_m, "Management", True),
+                                        ("Instance", "SDDC Lifecycle", "vcf-sddc-lcm", rt_m, "Management", False), ("Instance", "Salt Master", "salt", rt_m, "Management", False),
+                                        ("Instance", "Telemetry", "telemetry-acceptor", rt_m, "Management", False),
+                                        ("Instance", "VCF Identity Broker", "vidb", rt_m, "Management", False),
+                                        ("Instance", "VCF Services Runtime", "vsp", rt_c, "Consumption", True), ("Instance", "VCF Services Runtime", "vsp", rt_m, "Management", True)):
+        ob.add("vcfopsMgmtService", scope=sc, instance=inst if sc == "Instance" else "", service=svc_, version="9.1.1.0.25713934" if reg else "", type=t,
+               runtime=rt, cluster_type=ctype, health="GREY", collection_status="No data receiving", parts=f"{t}-service, {t}-db",
+               fqdn=fleet if reg and sc == "Fleet" else (rt if reg else ""), registered=reg, endpoint=fleet if reg else "",
+               cert_expires=at + timedelta(days=551) if reg else "", cert_days=551 if reg else "", source="VCF Operations (Management Services)")
+    for svc_, t, fq in (("VCF Operations for logs", "VCF_OPS_LI", "lab-logs.corp.example"), ("VCF Services Runtime identity service", "VCF_VSP_IS", rt_m),
+                        ("VCF Services Runtime identity service", "VCF_VSP_IS", rt_c), ("VCF Automation", "VCFA", "lab-vcfa.corp.example"),
+                        ("VCF Operations for networks", "VCF_OPS_NI", "10.0.20.13")):
+        ob.add("vcfopsMgmtService", scope="Fleet" if "identity" not in svc_ else "Instance", instance=inst if "identity" in svc_ else "", service=svc_,
+               version="9.1.1.0.25714471", type=t, fqdn=fq, registered=True, endpoint=fq, cert_expires=at + timedelta(days=551), cert_days=551,
+               source="VCF Operations (registered service)")
+    for app, fq, days, inst_, dom_ in (("VCF Operations", ops, 370, "", ""), ("VCF Operations Cloud Proxy", "lab-cp.corp.example", 1619, "", ""),
+                                       ("ESX", "lab-esx03.corp.example", 2840, inst, dom), ("vCenter", vc, 600, inst, dom), ("NSX Manager", nsx, 640, inst, dom)):
+        ob.add("vcfopsCertificate", appliance=app, appliance_fqdn=fq, instance=inst_, domain=dom_, category="TLS Certificate", issued_to_cn=fq,
+               issued_by="CN=lab-CA", ca_type="MSCA", status="Active", days=days, expires=at + timedelta(days=days), expiry_state="OK", auto_renew="Deactivated")
+    for app, fq, user, st, age, days, state in (("NSX Edge", "lab-edge03.corp.example", "audit", "EXPIRED", 187, -97, "Expired"),
+                                                ("VCF Operations", ops, "admin", "ACTIVE", "", "", "No expiry date"),
+                                                ("vCenter", vc, "administrator@vsphere.local", "ACTIVE", 807, "", "No expiry date"),
+                                                ("NSX Manager", nsx, "admin", "ACTIVE", 60, 30, "OK"), ("SDDC Manager", sddc, "vcf", "ACTIVE", 20, 70, "OK")):
+        ob.add("vcfopsPassword", appliance=app, appliance_fqdn=fq, instance=inst if app not in ("VCF Operations",) else "",
+               domain=dom if app not in ("VCF Operations", "SDDC Manager") else "", user=user, account_type="USER", status=st,
+               last_changed=at - timedelta(days=age) if age != "" else "", age_days=age, expires=at + timedelta(days=days) if days != "" else "",
+               days=days, expiry_state=state)
+    ob.add("vcfopsCertAuthority", type="Microsoft CA", server_url="https://lab-ca.corp.example/certsrv", template="VMware")
+    ob.add("vcfopsPasswordPolicy", policy="Default", fleet_wide=True, min_length=15, expiration_days=90, warning_days=15)
+    for kind, kname, name, target, inst_, msg in (
+            ("VcfAdapter", "VMware Cloud Foundation", inst, sddc, inst, ""),
+            ("VMWARE", "vCenter", vc, vc, inst, ""), ("NSXTAdapter", "NSX", nsx, nsx, inst, ""),
+            ("VirtualAndPhysicalSANAdapter", "vSAN Adapter", f"{vc} - vSAN", vc, inst, ""),
+            ("VMSP", "VCF Management Services Adapter", rt_m, rt_m, inst, "Error occurred while collecting inventory resources. Check adapter logs for more details."),
+            ("VMSP", "VCF Management Services Adapter", rt_c, rt_c, inst, "Failed to connect REST Endpoint : NoRouteToHostException - No route to host"),
+            ("VCF_OBS_DATA_PLATFORM", "Real-time Metrics Adapter", "lab-instance.corp.example", "lab-instance.corp.example", inst, "Unable to connect to real-time metrics component"),
+            ("NETWORK_INSIGHT", "Networks Adapter", "VCF OPS NI", "10.0.20.13", "", "Data collection failed. Please check adapter logs for more information."),
+            ("VMWARE_INFRA_HEALTH", "Infrastructure Health", "Infrastructure Health Adapter (ops-lab)", "", "", ""),
+            ("vCenter Operations Adapter", "VCF Operations Adapter", "VCF Operations Adapter (ops-lab)", "", "", "")):
+        ob.add("vcfopsAdapterInstance", adapter_type=kname, name=name, target=target, instance=inst_, collector="ops-lab",
+               last_collected=at - timedelta(minutes=5), minutes_since=5, resources=10, metrics=500, message=msg, adapter_kind=kind,
+               adapter_id=str(uuid.uuid5(uuid.NAMESPACE_DNS, f"lab:{kind}:{name}")))
+    ob.add("vcfopsInventory", resource_kind="VCFDomain", name=dom, health="GREEN", health_score=100.0, state="STARTED",
+           collection_status="DATA_RECEIVING", integration=inst, identifiers=f"VcfDomainId=1577e1ea-95fa-4ad4-ba59-ced62ac77e00, VcUrl={vc}",
+           adapter_kind="VcfAdapter", created=at - timedelta(days=30))
+    ob.add("vcfopsProperty", resource_kind="VCFDomain", resource=dom, property="configuration|DomainState", value="ACTIVE")
+    for name, kind, msg in (("NSX Manager", "Component", f"health orange in VCF Operations ({nsx})"), ("lab-esx02.corp.example", "ESX host", "health red in VCF Operations"),
+                            ("lab-edge03.corp.example", "Password", "password of audit expired 97 days ago")):
+        ob.add("vcfopsHealth", name=name, kind=kind, instance=inst, message=msg)
+    ob.add("vcfopsMetaData", version="9.1.1.0", collector_version="1.10.1", created=at, time_zone="Asia/Riyadh", anonymized=False,
+           cert_warn_days=30, password_warn_days=14)
+    ob.close()
+    return {"components": len(comps), "hosts": len(hosts)}
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

@@ -1,10 +1,10 @@
 # VEAT rule catalogue
 
-165 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.5). Thresholds in titles and descriptions follow the project settings.
+171 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.5). Thresholds in titles and descriptions follow the project settings.
 
 A rule can belong to more than one track; it is listed under the first that applies.
 
-## VCF 9.1 readiness (75)
+## VCF 9.1 readiness (76)
 
 | Rule | Check | Area | Impact | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -83,6 +83,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCFA-SUB-PROVIDER` | Sub-provider organization | Cloud Director migration | review | Cloud Director 10.6 lets an organization administer others (sub-provider); VCF Automation has no three-tier tenancy. | Model it as provider-side delegation plus organization roles and record the deviation. |
 | `VCFA-NAMED-DISKS` | Named disks | Cloud Director migration | review | Independent disks are not covered by the published migration pages. | Confirm in the migration guide; otherwise plan to move their data to VM disks. |
 | `VCFOPS-VERSION-BEHIND` | VCF component behind VCF 9.1.2 | VCF Operations | review | The component runs an older version than the bill of materials of VCF 9.1.2, the project's target release. Fleet components are upgraded first, then each instance. | Plan the upgrade in VCF Operations › Manage › Fleet Management › Lifecycle. Fleet first, then each instance: VCF Operations, then SDDC Manager and the VCF Management Services (Fleet Lifecycle, SDDC Lifecycle, software depot), then NSX, vCenter and ESX of the management domain, then workload domains and the optional components. From 9.1.1, Fleet Lifecycle is patched before anything else. |
+| `VCFOPS-ESX-BEHIND` | ESX hosts behind VCF 9.1.2 | VCF Operations | review | ESX hosts of a VCF domain run an older version than VCF 9.1.2, the project's target release. They are upgraded with their domain, cluster by cluster, after the fleet and the instance's own components. | Plan the domain's upgrade in VCF Operations › Manage › Fleet Management › Lifecycle. Fleet first, then each instance: VCF Operations, then SDDC Manager and the VCF Management Services (Fleet Lifecycle, SDDC Lifecycle, software depot), then NSX, vCenter and ESX of the management domain, then workload domains and the optional components. From 9.1.1, Fleet Lifecycle is patched before anything else. |
 
 ## Compatibility with the target vSphere release (11)
 
@@ -100,7 +101,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `HCL-IO-NOT-LISTED` | I/O device not listed for ESXi 9.1 in the Compatibility Guide | Hardware | high | The adapter is in the uploaded IO Devices list, but not for ESXi 9.1. | Replace the adapter or confirm a certified driver for the exact device before the upgrade. |
 | `HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | medium | The GPU (a host's physical GPU, or the one behind a VM class's vGPU profile) is in the uploaded GPUs list, but not for ESXi 9.1. | Plan a GPU refresh, or keep GPU workloads on a certified release. |
 
-## Estate health (79)
+## Estate health (84)
 
 | Rule | Check | Area | Severity | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -174,6 +175,8 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCFOPS-PASSWORD-EXPIRING` | VCF account password expiring soon | VCF Operations | medium | A fleet-managed password expires within the warning window of the export. | Update it before it expires (VCF Operations › Manage › Fleet Management › Passwords), or schedule its rotation. |
 | `VCFOPS-PASSWORD-POLICY` | Not compliant with the password policy | VCF Operations | medium | Accounts do not meet the fleet's password policy (length, complexity, expiry): audits flag them and rotation may produce passwords the appliance refuses. | Remediate the component group from VCF Operations › Manage › Fleet Management › Passwords (password policies). |
 | `VCFOPS-COMPONENT-STATUS` | VCF component not running | VCF Operations | high | Fleet Lifecycle does not report the component as running (or its import into the fleet failed): the service it provides is down or unmanaged. | Check the component in VCF Operations › Manage › Fleet Management › Lifecycle and retry the import or the failed task. |
+| `VCFOPS-COMPONENT-HEALTH` | VCF component unhealthy in VCF Operations | VCF Operations | medium | VCF Operations rates the component (an appliance such as SDDC Manager, vCenter or NSX Manager, or a fleet component) red, orange or yellow: it has active alerts that affect the service it provides. | Open the component in VCF Operations › Infrastructure Health and clear the alerts behind its health. |
+| `VCFOPS-HOST-STATE` | ESX host needs attention in VCF Operations | VCF Operations | medium | An ESX host of a VCF domain is disconnected, in maintenance mode, or red or orange in VCF Operations: it adds no capacity, and lifecycle tasks on its cluster (upgrades, remediation) wait for it. | Check the host in vCenter; exit maintenance mode once the work on it is done. |
 | `VCFOPS-NODE-STATUS` | VCF component node not running | VCF Operations | medium | One node of a clustered component is not running: the component works with less redundancy. | Restart or redeploy the node from Fleet Lifecycle. |
 | `VCFOPS-SERVICE-CERT` | Management service certificate expiring | VCF Operations | medium | A management service's own certificate (the endpoint VCF Operations talks to) has expired or expires soon. | Renew it through Fleet Lifecycle before it expires. |
 | `VCFOPS-NODE-SERVICE` | VCF Operations service not healthy | VCF Operations | medium | A service of the VCF Operations node reports a problem: collection, analytics or the fleet management pages may be degraded. | Check the service in VCF Operations › Administration › Cluster Management. |
@@ -183,4 +186,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCFOPS-INTEGRATION-STALE` | VCF integration not collecting | VCF Operations | medium | VCF Operations has not collected the instance for more than a day: its domains, health and inventory are stale. | Check the VCF integration's credentials and its cloud proxy in VCF Operations › Integrations. |
 | `VCFOPS-DOMAIN-STATE` | Domain not configured in VCF Operations | VCF Operations | low | VCF Operations knows the domain but does not collect it (not configured) or it was removed: it is not monitored, and its certificates and passwords may not be managed. | Configure the domain in the VCF integration, or confirm it was decommissioned on purpose. |
 | `VCFOPS-DOMAIN-NO-EXPORT` | Domain without a vCenter export | VCF Operations | info | The project has no vCenter export of this domain: its clusters, hosts and VMs are missing from the topology, capacity and readiness views. | Collect the domain's vCenter with VEAT Collector and import the export into this project. |
+| `VCFOPS-FLEET-ERRORS` | Fleet Lifecycle answered with errors | VCF Operations | high | Fleet Lifecycle answered the collector with errors: fleet lifecycle (upgrades, the release list, SDDC Lifecycle status and backup settings) is not working, and those parts of the export are empty. Without the release list the version checks compare with the release number only. | Check the VCF Services Runtime and the Fleet Lifecycle service (its database and pods), then collect again. |
+| `VCFOPS-ADAPTER` | VCF Operations adapter not collecting | VCF Operations | medium | An adapter instance reports a problem (for example it cannot reach its target) or has not collected for more than a day: what it monitors (a vCenter, NSX, the management services) is missing or stale in VCF Operations. | Check the adapter's target, credentials and collector in VCF Operations › Administration › Integrations. |
+| `VCFOPS-HEALTH` | VCF instance or domain unhealthy | VCF Operations | medium | VCF Operations' Infrastructure Health rates the instance or the domain red, orange or yellow: one of its parts (SDDC Manager, vCenter, NSX, vSAN, hosts) has active alerts. | Open the instance in VCF Operations › Infrastructure Health and work down to the part that sets the health. |
 

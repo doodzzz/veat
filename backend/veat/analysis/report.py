@@ -274,23 +274,38 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
     if vcfops.present(cur):
         vo = vcfops.overview(cur)
         target = settings.get("vcf_release", "")
-        book.table("VCF instances", ["Instance", "VCF release", "Primary", "Status", "SDDC Lifecycle", "Management vCenter", "Domains",
-                                     "Configured", "With vCenter export", "Components", f"Behind VCF {target}", "Full backup", "VCF integration",
+        book.table("VCF instances", ["Instance", "VCF release", "Health", "Primary", "Lifecycle status", "SDDC Manager", "Management vCenter",
+                                     "Domains", "Configured", "With vCenter export", "Components", f"Behind VCF {target}",
+                                     f"ESX hosts behind VCF {target}", "Adapters reporting a problem", "Full backup", "VCF integration",
                                      "Last collected"],
-                   _pick(vo["instances"], ["instance", "release", "is_primary", "status", "sddc_lcm", "mgmt_vcenter", "domains",
-                                           "domains_configured", "domains_linked", "components", "components_behind", "full_backup",
-                                           "integration", "last_collected"]),
-                   [16, 12, 8, 12, 32, 30, 8, 10, 12, 11, 12, 24, 16, 18])
-        book.table("VCF domains", ["Instance", "Domain", "Type", "vCenter", "State in VCF Operations", "Health", "vCenter export", "Clusters",
-                                   "Hosts", "VMs", "Certificates", "Expired or expiring", "Password accounts", "Expired or expiring"],
-                   _pick(vo["domains"], ["instance", "label", "type", "vcenter", "state", "health", "vc_export", "clusters", "hosts_vc", "vms",
-                                         "certificates", "certs_bad", "passwords", "pw_bad"]),
-                   [16, 24, 12, 30, 16, 10, 30, 9, 8, 8, 12, 12, 12, 12])
-        book.table("VCF components", ["Fleet / instance", "Component", "Version", f"VCF {target} version", "Behind", "Deployment", "FQDN",
-                                      "Status", "Nodes", "Certificate days left"],
-                   ([c["owner"], c["component"], c["version"], c["bom_version"], "yes" if c["behind"] else "no" if c["behind"] is False else "",
-                     c["deployment"], c["fqdn"], c["status"], c["nodes"], c["cert_days"]] for c in vo["components"]),
-                   [16, 34, 20, 20, 8, 20, 32, 12, 7, 12])
+                   _pick(vo["instances"], ["instance", "release", "health", "is_primary", "status", "sddc_manager", "mgmt_vcenter", "domains",
+                                           "domains_configured", "domains_linked", "components", "components_behind", "hosts_behind",
+                                           "adapter_problems", "full_backup", "integration", "last_collected"]),
+                   [16, 12, 10, 8, 12, 32, 30, 8, 10, 12, 11, 12, 14, 14, 24, 16, 18])
+        book.table("VCF domains", ["Instance", "Domain", "Type", "vCenter", "vCenter version", "NSX version", "Principal storage",
+                                   "State in VCF Operations", "Health", "Clusters (VCF Operations)", "ESX hosts (VCF Operations)", "ESX versions",
+                                   f"ESX hosts behind VCF {target}", "vCenter export", "Clusters", "Hosts", "VMs", "Certificates",
+                                   "Expired or expiring", "Password accounts", "Expired or expiring"],
+                   _pick(vo["domains"], ["instance", "label", "type", "vcenter", "vcenter_version", "nsx_version", "principal_storage", "state",
+                                         "health", "clusters_ops", "esx_ops", "esx_versions_ops", "hosts_behind", "vc_export", "clusters",
+                                         "hosts_vc", "vms", "certificates", "certs_bad", "passwords", "pw_bad"]),
+                   [16, 24, 12, 30, 18, 18, 12, 16, 10, 12, 12, 18, 14, 30, 9, 8, 8, 12, 12, 12, 12])
+        book.table("VCF components", ["Fleet / instance", "Domain", "Component", "Version", f"VCF {target} version", "Behind", "Health", "Status",
+                                      "Deployment", "FQDN", "Nodes", "Certificate days left", "Source"],
+                   ([c["owner"], c["domain"], c["component"], c["version"], c["bom_version"],
+                     "yes" if c["behind"] else "no" if c["behind"] is False else "", c["health"], c["status"], c["deployment"], c["fqdn"],
+                     c["nodes"], c["cert_days"], c["source"]] for c in vo["components"]),
+                   [16, 14, 34, 20, 20, 8, 10, 14, 20, 32, 7, 12, 30])
+        if vo["hosts"]:
+            book.table("VCF ESX hosts", ["Instance", "Domain", "Cluster", "ESX host", "Version", f"VCF {target} version", "Behind", "State", "Health"],
+                       ([h["instance"], h["domain"], h["cluster"], h["fqdn"], h["version"], h["bom_version"],
+                         "yes" if h["behind"] else "no" if h["behind"] is False else "", h["status"], h["health"]] for h in vo["hosts"]),
+                       [16, 16, 24, 34, 20, 20, 8, 24, 10])
+        if vo["adapters"]:
+            book.table("VCF adapters", ["Adapter type", "Name", "Target", "Instance", "Last collected", "Minutes since collection",
+                                        "Resources collected", "Message"],
+                       _pick(vo["adapters"], ["adapter_type", "name", "target", "instance", "last_collected", "minutes", "resources", "message"]),
+                       [26, 40, 30, 14, 18, 12, 12, 60])
         book.table("VCF certificates", ["Expiry state", "Days to expire", "Appliance", "Appliance FQDN", "Instance", "Domain", "Issued by",
                                         "Expires", "Auto renew", "Auto renew failure"],
                    _pick(vo["certificates"], ["expiry_state", "days", "appliance", "appliance_fqdn", "instance", "domain", "issued_by",

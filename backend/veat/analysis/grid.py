@@ -562,13 +562,16 @@ _VO_LABELS = {
     "vo_component": "Components", "vo_component_node": "Component nodes", "vo_mgmt_service": "Management services",
     "vo_release": "Release versions", "vo_certificate": "Certificates", "vo_ca": "Certificate authorities",
     "vo_password": "Password accounts", "vo_pw_policy": "Password policies", "vo_pw_compliance": "Password policy compliance",
-    "vo_pw_component": "Password policy components", "vo_inventory": "VCF integration inventory",
-    "vo_property": "VCF integration properties", "vo_health": "VCF Operations health",
+    "vo_pw_component": "Password policy components", "vo_adapter": "Adapter instances", "vo_inventory": "VCF inventory",
+    "vo_property": "VCF inventory properties", "vo_health": "VCF Operations health",
 }
 _VO_DERIVED = {
-    "vo_instance": ("vo_instance_x", "release:VCF release\ncomponents_behind:Components behind:int\ndomains_linked:Domains with a vCenter export:int"),
-    "vo_domain": ("vo_domain_x", "vc_export:vCenter export\nclusters:Clusters:int\nhosts_vc:Hosts (vCenter export):int\nesx_ops:ESX hosts (VCF Operations):int\n-vms:VMs:int"),
-    "vo_component": ("vo_component_x", "bom_version:Target version\nbehind:Behind target:bool"),
+    "vo_instance": ("vo_instance_x", "release:VCF release\ncomponents_behind:Components behind:int\nhosts_behind:ESX hosts behind:int\n"
+                                     "domains_linked:Domains with a vCenter export:int"),
+    "vo_domain": ("vo_domain_x", "vc_export:vCenter export\nclusters:Clusters (vCenter export):int\nhosts_vc:Hosts (vCenter export):int\n"
+                                 "esx_ops:ESX hosts (VCF Operations):int\nhosts_behind:ESX hosts behind:int\n-vms:VMs:int"),
+    "vo_component": ("vo_component_x", "role:Role\nbom_version:Target version\nbehind:Behind target:bool"),
+    "vo_adapter": ("vo_adapter_x", "problem:Reports a problem:bool\nstale:Not collecting for a day:bool"),
 }
 
 

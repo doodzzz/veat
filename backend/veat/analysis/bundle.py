@@ -463,29 +463,48 @@ def add_vcfops(add: Any, d: dict[str, Any]) -> None:
     """The VCF Operations CSVs."""
     vo = d["vcfops"]
     target = d["settings"].get("vcf_release", "")
-    add("vcf-instances", "VCF instances (VCF Operations): release, SDDC Lifecycle, management vCenter, backups, components behind the target",
+    add("vcf-instances", "VCF instances (VCF Operations): release, health, SDDC Lifecycle, management vCenter, backups, components behind the target",
         _pick(vo["instances"], [
-            ("instance", "Instance"), ("release", "VCF release"), ("is_primary", "Primary"), ("status", "Status"), ("sddc_lcm", "SDDC Lifecycle"),
+            ("instance", "Instance"), ("release", "VCF release"), ("sddc_manager", "SDDC Manager"), ("health", "Health"),
+            ("is_primary", "Primary"), ("status", "Lifecycle status"), ("sddc_lcm", "SDDC Lifecycle"),
             ("mgmt_vcenter", "Management vCenter"), ("domains", "Domains"), ("domains_configured", "Configured"),
             ("domains_linked", "With a vCenter export"), ("components", "Components"), ("components_behind", f"Behind VCF {target}"),
+            ("hosts_behind", f"ESX hosts behind VCF {target}"), ("adapter_problems", "Adapters reporting a problem"),
             ("full_backup", "Full backup"), ("incremental_backup", "Incremental backup"), ("integration", "VCF integration"),
-            ("last_collected", "Last collected"), ("clusters", "Clusters"), ("hosts_vc", "Hosts (vCenter exports)"), ("esx_ops", "ESX hosts (VCF Operations)")]))
-    add("vcf-domains", "Management and workload domains with their vCenter export, certificates and passwords",
+            ("last_collected", "Last collected"), ("clusters", "Clusters (vCenter exports)"), ("hosts_vc", "Hosts (vCenter exports)"),
+            ("clusters_ops", "Clusters (VCF Operations)"), ("esx_ops", "ESX hosts (VCF Operations)")]))
+    add("vcf-domains", "Management and workload domains with their versions, hosts, vCenter export, certificates and passwords",
         _pick(vo["domains"], [
-            ("instance", "Instance"), ("label", "Domain"), ("type", "Type"), ("vcenter", "vCenter"), ("state", "State in VCF Operations"),
-            ("health", "Health"), ("vc_export", "vCenter export"), ("clusters", "Clusters"), ("hosts_vc", "Hosts"), ("vms", "VMs"),
+            ("instance", "Instance"), ("label", "Domain"), ("type", "Type"), ("vcenter", "vCenter"), ("vcenter_version", "vCenter version"),
+            ("nsx", "NSX Manager"), ("nsx_version", "NSX version"), ("principal_storage", "Principal storage"),
+            ("state", "State in VCF Operations"), ("health", "Health"), ("clusters_ops", "Clusters (VCF Operations)"),
+            ("esx_ops", "ESX hosts (VCF Operations)"), ("esx_versions_ops", "ESX versions"), ("hosts_behind", f"ESX hosts behind VCF {target}"),
+            ("vc_export", "vCenter export"), ("clusters", "Clusters (vCenter export)"), ("hosts_vc", "Hosts (vCenter export)"), ("vms", "VMs"),
             ("certificates", "Certificates"), ("certs_bad", "Certificates expired or expiring"), ("passwords", "Password accounts"),
             ("pw_bad", "Passwords expired or expiring"), ("domain_id", "Domain ID")]))
-    add("vcf-components", f"Fleet and instance components with their version and the VCF {target} bill of materials",
+    add("vcf-components", f"Fleet and instance components and appliances with their version, health and the VCF {target} bill of materials",
         _pick([{**c, "behind_text": "yes" if c["behind"] else "no" if c["behind"] is False else ""} for c in vo["components"]], [
-            ("owner", "Fleet / instance"), ("component", "Component"), ("version", "Version"), ("bom_version", f"VCF {target} version"),
-            ("behind_text", "Behind"), ("deployment", "Deployment"), ("size", "Size"), ("fqdn", "FQDN"), ("status", "Status"),
-            ("nodes", "Nodes"), ("runtime", "VCF Services Runtime"), ("import_status", "Import status"), ("cert_days", "Certificate days left")]))
-    add("vcf-management-services", "Management services and the endpoint registered in VCF Operations",
+            ("owner", "Fleet / instance"), ("domain", "Domain"), ("component", "Component"), ("version", "Version"),
+            ("bom_version", f"VCF {target} version"), ("behind_text", "Behind"), ("health", "Health"), ("status", "Status"),
+            ("deployment", "Deployment"), ("size", "Size"), ("fqdn", "FQDN"), ("nodes", "Nodes"), ("runtime", "VCF Services Runtime"),
+            ("import_status", "Import status"), ("cert_days", "Certificate days left"), ("source", "Source")]))
+    if vo.get("hosts"):
+        add("vcf-esx-hosts", f"ESX hosts of the VCF domains as VCF Operations reports them, with their version against VCF {target}",
+            _pick([{**h, "behind_text": "yes" if h["behind"] else "no" if h["behind"] is False else ""} for h in vo["hosts"]], [
+                ("instance", "Instance"), ("domain", "Domain"), ("cluster", "Cluster"), ("fqdn", "ESX host"), ("version", "Version"),
+                ("bom_version", f"VCF {target} version"), ("behind_text", "Behind"), ("status", "State"), ("health", "Health")]))
+    add("vcf-management-services", "Management services on the VCF Services Runtime and the endpoints registered in VCF Operations",
         _pick(vo["services"], [
-            ("scope", "Scope"), ("instance", "Instance"), ("service", "Service"), ("version", "Version"), ("status", "Status"), ("fqdn", "FQDN"),
-            ("runtime", "VCF Services Runtime"), ("registered", "Registered in VCF Operations"), ("endpoint", "Endpoint"),
-            ("cert_days", "Certificate days left")]))
+            ("scope", "Scope"), ("instance", "Instance"), ("service", "Service"), ("version", "Version"), ("health", "Health"),
+            ("collection_status", "Collection status"), ("status", "Status"), ("fqdn", "FQDN"), ("runtime", "VCF Services Runtime"),
+            ("cluster_type", "Cluster type"), ("parts", "Parts"), ("registered", "Registered in VCF Operations"), ("endpoint", "Endpoint"),
+            ("cert_days", "Certificate days left"), ("source", "Source")]))
+    if vo.get("adapters"):
+        add("vcf-adapters", "Adapter instances in VCF Operations: what they collect from and whether they collect",
+            _pick(vo["adapters"], [
+                ("adapter_type", "Adapter type"), ("name", "Name"), ("target", "Target"), ("instance", "Instance"), ("collector", "Collector"),
+                ("last_collected", "Last collected"), ("minutes", "Minutes since collection"), ("resources", "Resources collected"),
+                ("metrics", "Metrics collected"), ("message", "Message")]))
     add("vcf-certificates", "Fleet-managed certificates with their expiry state, soonest first",
         _pick(vo["certificates"], [
             ("expiry_state", "Expiry state"), ("days", "Days to expire"), ("appliance", "Appliance"), ("appliance_fqdn", "Appliance FQDN"),
