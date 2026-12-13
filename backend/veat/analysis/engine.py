@@ -9,13 +9,13 @@ from typing import Any
 import duckdb
 
 from ..rvtools.importer import ensure_schema
-from . import clouddir, derive, hcl, hclmatch, network, readiness, refdata, roles, rules, supervisor, vcd
+from . import clouddir, derive, hcl, hclmatch, network, readiness, refdata, roles, rules, supervisor, vcd, vcfops
 from . import settings as settings_mod
 
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 8
+ENGINE_VERSION = 9
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (
@@ -52,6 +52,7 @@ def analyze(cur: duckdb.DuckDBPyConnection, stored_settings: dict[str, Any] | No
     vcd.build(cur)
     clouddir.build(cur)
     supervisor.build(cur)
+    vcfops.build(cur, s["vcf_release"])
     hcl_info = hclmatch.build(cur, s["target_version"], hcl.release_key(s["vcf_release"]) or "9.1")
     cur.execute(_FINDING_DDL)
     roles.ensure(cur)
@@ -93,12 +94,13 @@ def project_stats(cur: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                (SELECT count(*) FROM sv), (SELECT count(*) FROM nsx_vpc),
                (SELECT count(*) FROM host_gpu), (SELECT count(*) FROM vm_gpu),
                (SELECT count(*) FROM host_disk_x WHERE nvme),
-               (SELECT count(*) FROM source WHERE kind = 'vcd'), (SELECT count(*) FROM cd_org_x), (SELECT count(*) FROM cd_vm)
+               (SELECT count(*) FROM source WHERE kind = 'vcd'), (SELECT count(*) FROM cd_org_x), (SELECT count(*) FROM cd_vm),
+               (SELECT count(*) FROM source WHERE kind = 'vcfops'), (SELECT count(*) FROM vo_instance), (SELECT count(*) FROM vo_domain)
     """).fetchone()
     keys = ("vcenters", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers", "supervisors", "vpcs",
-            "gpus", "vm_gpus", "nvme_devices", "vcd_sites", "vcd_orgs", "vcd_vms")
+            "gpus", "vm_gpus", "nvme_devices", "vcd_sites", "vcd_orgs", "vcd_vms", "vcfops_sites", "vcf_instances", "vcf_domains")
     out = dict(zip(keys, row))
-    out["sources"] = out["vcenters"] + out["vcd_sites"]
+    out["sources"] = out["vcenters"] + out["vcd_sites"] + out["vcfops_sites"]
     return out
 
 

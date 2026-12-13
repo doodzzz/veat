@@ -24,7 +24,7 @@ from typing import Any
 import duckdb
 
 from ..store import rows
-from . import mgmt, refdata, supervisor
+from . import mgmt, refdata, supervisor, vcfops
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -217,6 +217,7 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
               for m in ci["manual"]]
 
     vcenters, cluster_rows = [], []
+    in_vcf = vcfops.vcenter_membership(cur)     # vCenters that already are a domain of a VCF instance (VCF Operations export)
     for v in f["vcs"]:
         sid, name = v["source_id"], v["vcenter"] or f"source {v['source_id']}"
         hs, cls, vk = hosts_by.get(sid, []), clusters_by.get(sid, []), vmks_by.get(sid, [])
@@ -455,11 +456,21 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
                                  objects=vcha, remediation="Remove vCenter HA and any residual VCHA adapter (KB 442355).",
                                  ref="https://knowledge.broadcom.com/external/article/442355/vcfvvf-91-brownfield-installation-fails.html"))
         sddc = [a["vm"] for a in apps if a["vmw_id"] == "sddc_manager"]
-        checks.append(_check(
-            "sddc_manager", "Not already a VCF instance", "vCenter", "warn" if sddc else "pass", "warn" if sddc else "pass",
-            f"SDDC Manager VM(s) found ({', '.join(sddc[:3])}): if this vCenter is registered with it (VCF 5.x), follow the VCF upgrade path instead"
-            if sddc else "No SDDC Manager in this vCenter's inventory", objects=sddc,
-            remediation="Confirm the vCenter is not connected to an SDDC Manager.", ref=ci["sources"]["converge"]))
+        member = in_vcf.get(sid)
+        if member and member["state"] == "Configured":
+            # VCF Operations knows this vCenter as a domain of one of its instances: it is a VCF instance already.
+            checks.append(_check(
+                "sddc_manager", "Not already a VCF instance", "vCenter", "fail", "fail",
+                f"VCF Operations ({member['ops_server']}) lists this vCenter as the {member['type'].lower()} domain {member['domain']} of VCF "
+                f"instance {member['instance']}: it is upgraded with its instance, not converged or imported",
+                objects=sddc, remediation="Plan the upgrade of the instance from VCF Operations (fleet first, then the instance).",
+                ref=ci["sources"]["converge"]))
+        else:
+            checks.append(_check(
+                "sddc_manager", "Not already a VCF instance", "vCenter", "warn" if sddc else "pass", "warn" if sddc else "pass",
+                f"SDDC Manager VM(s) found ({', '.join(sddc[:3])}): if this vCenter is registered with it (VCF 5.x), follow the VCF upgrade path instead"
+                if sddc else "No SDDC Manager in this vCenter's inventory", objects=sddc,
+                remediation="Confirm the vCenter is not connected to an SDDC Manager.", ref=ci["sources"]["converge"]))
         nsx = [a["vm"] for a in apps if a["vmw_id"] == "nsx_manager"]
         edges = [a["vm"] for a in apps if a["vmw_id"] == "nsx_edge"]
         vc9 = vnum >= 90000
@@ -615,6 +626,7 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
             "reason": reason, "converge": conv, "import": imp, "mgmt": mgmt_eval, "checks": checks, "vc_vm": hosting["vm"] if hosting else None,
             "requirement": vc_req["total"], "supervisor": {"size": vc_size, "detected": vc_sv},
             "vc_vm_location": (vc_names.get(hosting["source_id"]) + " · " + str(hosting["cluster"])) if hosting else None,
+            "vcf": in_vcf.get(sid),
         })
         for c in cls:
             iss = sorted(set(issues.get(c["cluster"], [])))
@@ -641,7 +653,8 @@ def analysis(cur: Cur, s: dict[str, Any], model: str = "ha_small", supervisor_si
             "vcenters": len(vcenters),
             "converge_ready": sum(1 for v in vcenters if v["converge"]["verdict"] == "ready"),
             "import_ready": sum(1 for v in vcenters if v["import"]["verdict"] == "ready"),
-            "fix_first": sum(1 for v in vcenters if v[v["recommended"]]["verdict"] == "fix_first"),
+            "fix_first": sum(1 for v in vcenters if v[v["recommended"]]["verdict"] == "fix_first" and not v["vcf"]),
+            "in_vcf": sum(1 for v in vcenters if v["vcf"] and v["vcf"]["state"] == "Configured"),
             "candidate": vc_names.get(candidate) if candidate is not None else None,
             "manual_open": sum(1 for m in manual if m["status"] == "open"),
         },

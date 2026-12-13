@@ -25,6 +25,8 @@ interface VCenter {
   recommended: PathId; reason: string; converge: PathVerdict; import: PathVerdict;
   mgmt: { cluster: string; why: string; verdict: string; limits: string[]; warnings: string[] } | null;
   checks: ConvCheck[]; vc_vm: string | null; vc_vm_location: string | null;
+  /** The VCF domain this vCenter already is (from a VCF Operations export). */
+  vcf?: { instance: string; domain: string; type: string; state: string; ops_server: string } | null;
   /** Management requirement with the Supervisor size used for this vCenter ('detected': the one on its management cluster). */
   requirement?: Row; supervisor?: { size: string; detected: { size: string; supervisor: string; cluster: string } | null };
 }
@@ -241,6 +243,13 @@ function ConvergeBody() {
           </div>
         )}
 
+        {vc.vcf && (vc.vcf.state === "Configured" ? (
+          <Banner>{vc.vcenter} is already the {vc.vcf.type.toLowerCase()} domain <b>{vc.vcf.domain}</b> of VCF instance <b>{vc.vcf.instance}</b> (VCF
+            Operations {vc.vcf.ops_server}): it is not converged or imported again; it moves to {data.release.label} with its instance, from VCF
+            Operations (<Link to={`/p/${pid}/vcf-operations`}>fleet and versions</Link>). The checks below still show how it compares with that release.</Banner>
+        ) : (
+          <Banner kind="warn">VCF Operations knows {vc.vcenter} as domain {vc.vcf.domain} of {vc.vcf.instance}, {vc.vcf.state.toLowerCase()}.</Banner>
+        ))}
         <Card title={<>{vc.vcenter} <span className="muted" style={{ fontWeight: 400 }}>· vCenter {vc.label ?? vc.version ?? "release unknown"}{vc.build && ` (build ${vc.build})`}</span></>}
           hint={`${plural(vc.hosts, "host")} · ${plural(vc.clusters, "cluster")}${vc.standalone_hosts ? ` · ${plural(vc.standalone_hosts, "standalone host")}` : ""} · `
             + `${plural(vc.nsx_managers, "NSX Manager VM")} · vCenter VM: ${vc.vc_vm_location ?? "not found in the exports"}`}>

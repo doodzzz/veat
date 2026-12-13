@@ -32,7 +32,7 @@ from python_calamine import CalamineWorkbook
 
 from ..config import get_config
 from . import stage
-from .schema import BY_TABLE, TABS, Tab, match_sheet
+from .schema import BY_TABLE, KIND_LABEL, TABS, Tab, match_sheet
 
 BY_SHEET = {t.sheet: t for t in TABS}
 
@@ -52,7 +52,7 @@ class ImportResult:
     tabs: dict[str, int] = field(default_factory=dict)
     missing_tabs: list[str] = field(default_factory=list)
     seconds: float = 0.0
-    kind: str = "vcenter"           # "vcenter" or "vcd"
+    kind: str = "vcenter"           # "vcenter", "vcd" or "vcfops"
 
 
 SOURCE_DDL = """
@@ -173,10 +173,11 @@ def _export_time(value: str | None) -> str:
 
 def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> ImportResult:
     """Import one export into the project open on ``cur`` (inside a transaction): an RVTools or VEAT Collector
-    vCenter export, or a VEAT Collector Cloud Director export (its sheets all start with "vcd").
+    vCenter export, a VEAT Collector Cloud Director export (its sheets all start with "vcd") or a VEAT Collector
+    VCF Operations export (sheets starting with "vcfops").
 
-    Re-importing a file of the same vCenter (or Cloud Director) replaces its previous data,
-    so a project always holds the latest export per vCenter and per Cloud Director.
+    Re-importing a file of the same vCenter (or Cloud Director, or VCF Operations) replaces its previous data,
+    so a project always holds the latest export per vCenter, per Cloud Director and per VCF Operations.
     """
     started = time.perf_counter()
     ensure_schema(cur)
@@ -197,18 +198,27 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
         shutil.rmtree(workdir, ignore_errors=True)
     counts = {t.sheet: counts[t.sheet] for t in TABS if t.sheet in counts}  # stable, schema order
     kinds = {BY_SHEET[k].kind for k in counts}
-    if kinds == {"vcenter", "vcd"}:
-        raise ImportError_("This file mixes vCenter sheets and Cloud Director (vcd…) sheets. Import the vCenter export and the "
-                           "Cloud Director export as two separate files.")
-    kind = "vcd" if kinds == {"vcd"} else "vcenter"
+    if len(kinds) > 1:
+        names = " and ".join(KIND_LABEL[k] for k in sorted(kinds, key=list(KIND_LABEL).index))
+        raise ImportError_(f"This file mixes {names} sheets. Import each export as a separate file.")
+    kind = next(iter(kinds)) if kinds else "vcenter"
     tabs = [t for t in TABS if t.kind == kind]
 
     missing_required = [t.sheet for t in tabs if t.required and not counts.get(t.sheet)]
     if missing_required:
-        what = "a VEAT Collector Cloud Director export" if kind == "vcd" else "an RVTools or VEAT Collector export"
+        what = {"vcd": "a VEAT Collector Cloud Director export", "vcfops": "a VEAT Collector VCF Operations export"}.get(
+            kind, "an RVTools or VEAT Collector export")
         raise ImportError_(f"This does not look like {what}: required tab(s) {', '.join(missing_required)} are missing or empty.")
 
-    if kind == "vcd":
+    if kind == "vcfops":
+        vcenter = (cur.execute(
+            "SELECT coalesce((SELECT max(ops_server) FROM vo_site WHERE source_id = $1), "
+            "(SELECT max(ops_server) FROM vo_meta WHERE source_id = $1))", [source_id]).fetchone()[0] or Path(filename).stem)
+        meta = cur.execute(
+            "SELECT coalesce((SELECT max(version) FROM vo_site WHERE source_id = $1), (SELECT max(version) FROM vo_meta WHERE source_id = $1)), "
+            "(SELECT 'VEAT-Collector ' || max(collector_version) FROM vo_meta WHERE source_id = $1), "
+            "(SELECT strftime(max(created), '%Y-%m-%d %H:%M:%S') FROM vo_meta WHERE source_id = $1)", [source_id]).fetchone()
+    elif kind == "vcd":
         vcenter = (cur.execute(
             "SELECT coalesce((SELECT max(vcd_server) FROM cd_site WHERE source_id = $1), "
             "(SELECT max(server) FROM cd_meta WHERE source_id = $1))", [source_id]).fetchone()[0] or Path(filename).stem)
@@ -227,7 +237,7 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
             "(SELECT coalesce('VEAT-Collector ' || max(collector_version), max(rvtools_version)) FROM vmeta WHERE source_id = $1), "
             "(SELECT max(execution_time) FROM vmeta WHERE source_id = $1)", [source_id]).fetchone()
 
-    # Latest export wins for a given vCenter (or Cloud Director).
+    # Latest export wins for a given vCenter (or Cloud Director, or VCF Operations).
     for (old,) in cur.execute("SELECT id FROM source WHERE vcenter = ? AND kind = ?", [vcenter, kind]).fetchall():
         delete_source(cur, old)
 
@@ -239,6 +249,6 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
     )
     return ImportResult(
         source_id=source_id, filename=filename, vcenter=vcenter, rvtools_version=meta[1] or "",
-        tabs=counts, missing_tabs=[t.sheet for t in tabs if t.sheet not in counts and (kind == "vcd" or not t.collector_only)],
+        tabs=counts, missing_tabs=[t.sheet for t in tabs if t.sheet not in counts and (kind != "vcenter" or not t.collector_only)],
         seconds=round(time.perf_counter() - started, 3), kind=kind,
     )

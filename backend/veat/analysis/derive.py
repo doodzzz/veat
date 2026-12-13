@@ -45,7 +45,8 @@ SELECT s.id AS source_id, s.vcenter,
        v.version AS vc_version, v.build AS vc_build
 FROM source s
 LEFT JOIN (SELECT source_id, max(version) AS version, max(build) AS build FROM vsource GROUP BY 1) v
-       ON v.source_id = s.id;
+       ON v.source_id = s.id
+WHERE coalesce(s.kind, 'vcenter') = 'vcenter';
 
 CREATE OR REPLACE TABLE ds_host AS
 SELECT d.source_id, d.name AS datastore, trim(h.host) AS host

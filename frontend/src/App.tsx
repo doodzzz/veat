@@ -26,6 +26,7 @@ const VcdTenant = lazy(() => import("./pages/Vcd").then((m) => ({ default: m.Vcd
 const Supervisors = lazy(() => import("./pages/Supervisors"));
 const CloudDirector = lazy(() => import("./pages/CloudDirector"));
 const CloudOrg = lazy(() => import("./pages/CloudDirector").then((m) => ({ default: m.CloudOrg })));
+const VcfOperations = lazy(() => import("./pages/VcfOperations"));
 const Gpus = lazy(() => import("./pages/Gpus"));
 const Report = lazy(() => import("./pages/Report"));
 const ProjectSettings = lazy(() => import("./pages/ProjectSettings"));
@@ -89,6 +90,7 @@ export function App() {
             <Route path="supervisors" element={<Supervisors />} />
             <Route path="cloud-director" element={<CloudDirector />} />
             <Route path="cloud-director/org/:sourceId/:name" element={<CloudOrg />} />
+            <Route path="vcf-operations" element={<VcfOperations />} />
             <Route path="gpus" element={<Gpus />} />
             <Route path="memory-tiering" element={<MemoryTiering />} />
             <Route path="roles" element={<ClusterRoles />} />

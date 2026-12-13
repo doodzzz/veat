@@ -10,7 +10,7 @@ from typing import Any
 import duckdb
 import xlsxwriter
 
-from . import clouddir, memtier, mgmt, network, queries, refdata, roles, supervisor, vcd
+from . import clouddir, memtier, mgmt, network, queries, refdata, roles, supervisor, vcd, vcfops
 
 _SEV_COLORS = {"critical": "#D03B3B", "high": "#EC835A", "medium": "#FAB219", "low": "#86B6EF", "info": "#C3C2B7",
                "blocker": "#D03B3B", "blocked": "#D03B3B", "remediate": "#EC835A", "review": "#FAB219", "ready": "#0CA30C",
@@ -230,7 +230,7 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                                            "vSphere Namespaces"],
                    ([o["name"], o["display_name"], o["vdcs"], o["vapps"], o["vms"], o["vms_on"], o["vcpu_on"], round(o["mem_on_mib"] / 1024),
                      o["edges"], o["networks"], o["isolated_nets"], o["imported_nets"], ", ".join(o["idps"]), o["verdict"],
-                     o["blockers"], o["remediations"], o["reviews"], design(o, "provider_gateway"), design(o, "tgw"), design(o, "connectivity"),
+                     o["blockers"], o["remediations"], o["reviews"], design(o, "provider_gateway"), design(o, "tgw"), design(o, "connectivity_label"),
                      len(((tg.get((o["source_id"], o["name"])) or {}).get("vcfa") or {}).get("namespaces", []))] for o in cd["orgs"]),
                    [24, 22, 9, 8, 7, 8, 8, 12, 12, 9, 8, 8, 18, 22, 9, 10, 8, 18, 14, 14, 12])
         book.table("VCF Automation mapping", ["Organization", "Cloud Director", "Count", "In this organization", "VCF Automation 9.1", "Becomes",
@@ -270,6 +270,41 @@ def build(cur: duckdb.DuckDBPyConnection, project: dict[str, Any], settings: dic
                    _pick(vcd.vms(cur, settings), ["tenant", "org", "vdc", "vapp", "vm", "vcd_name", "powerstate", "cpus", "memory_gb",
                                                   "used_gb", "os", "networks", "ips", "cluster", "host", "readiness"]),
                    [22, 22, 24, 18, 34, 28, 11, 6, 10, 9, 36, 34, 20, 18, 30, 14])
+
+    if vcfops.present(cur):
+        vo = vcfops.overview(cur)
+        target = settings.get("vcf_release", "")
+        book.table("VCF instances", ["Instance", "VCF release", "Primary", "Status", "SDDC Lifecycle", "Management vCenter", "Domains",
+                                     "Configured", "With vCenter export", "Components", f"Behind VCF {target}", "Full backup", "VCF integration",
+                                     "Last collected"],
+                   _pick(vo["instances"], ["instance", "release", "is_primary", "status", "sddc_lcm", "mgmt_vcenter", "domains",
+                                           "domains_configured", "domains_linked", "components", "components_behind", "full_backup",
+                                           "integration", "last_collected"]),
+                   [16, 12, 8, 12, 32, 30, 8, 10, 12, 11, 12, 24, 16, 18])
+        book.table("VCF domains", ["Instance", "Domain", "Type", "vCenter", "State in VCF Operations", "Health", "vCenter export", "Clusters",
+                                   "Hosts", "VMs", "Certificates", "Expired or expiring", "Password accounts", "Expired or expiring"],
+                   _pick(vo["domains"], ["instance", "label", "type", "vcenter", "state", "health", "vc_export", "clusters", "hosts_vc", "vms",
+                                         "certificates", "certs_bad", "passwords", "pw_bad"]),
+                   [16, 24, 12, 30, 16, 10, 30, 9, 8, 8, 12, 12, 12, 12])
+        book.table("VCF components", ["Fleet / instance", "Component", "Version", f"VCF {target} version", "Behind", "Deployment", "FQDN",
+                                      "Status", "Nodes", "Certificate days left"],
+                   ([c["owner"], c["component"], c["version"], c["bom_version"], "yes" if c["behind"] else "no" if c["behind"] is False else "",
+                     c["deployment"], c["fqdn"], c["status"], c["nodes"], c["cert_days"]] for c in vo["components"]),
+                   [16, 34, 20, 20, 8, 20, 32, 12, 7, 12])
+        book.table("VCF certificates", ["Expiry state", "Days to expire", "Appliance", "Appliance FQDN", "Instance", "Domain", "Issued by",
+                                        "Expires", "Auto renew", "Auto renew failure"],
+                   _pick(vo["certificates"], ["expiry_state", "days", "appliance", "appliance_fqdn", "instance", "domain", "issued_by",
+                                              "expires", "auto_renew", "auto_renew_failure"]),
+                   [12, 10, 16, 34, 14, 12, 36, 18, 12, 40])
+        book.table("VCF passwords", ["Expiry state", "Days to expire", "Appliance", "Appliance FQDN", "User", "Instance", "Domain",
+                                     "Status", "Last changed", "Expires"],
+                   _pick(vo["passwords"], ["expiry_state", "days", "appliance", "appliance_fqdn", "user", "instance", "domain", "status",
+                                           "last_changed", "expires"]),
+                   [12, 10, 16, 34, 26, 14, 12, 10, 18, 18])
+        book.table("VCF Operations findings", ["Severity", "Check", "Instance", "Object", "Detail", "What to do", "Reference"],
+                   ([c["severity"], c["title"], c["instance"] or "fleet", c["object"], c["detail"], c["recommendation"], c["reference"]]
+                    for c in vo["checks"]),
+                   [10, 40, 14, 34, 80, 70, 40])
 
     sv = supervisor.overview(cur, settings["vcf_release"])
     if sv.get("present"):

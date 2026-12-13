@@ -1,10 +1,10 @@
 # VEAT rule catalogue
 
-148 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.4). Thresholds in titles and descriptions follow the project settings.
+165 checks, generated from `backend/veat/analysis/rules.py` with default project settings (target vSphere 9.1, reference pack 2026.12.5). Thresholds in titles and descriptions follow the project settings.
 
 A rule can belong to more than one track; it is listed under the first that applies.
 
-## VCF 9.1 readiness (74)
+## VCF 9.1 readiness (75)
 
 | Rule | Check | Area | Impact | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -82,6 +82,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCFA-LOCAL-USERS` | Organization with local users only | Cloud Director migration | review | VCF Automation organizations are designed around the tenant's own identity provider (OIDC, LDAP or SAML), with roles given to groups. | Agree an identity provider with the tenant and map its groups to roles before the cut-over; confirm how local users carry over. |
 | `VCFA-SUB-PROVIDER` | Sub-provider organization | Cloud Director migration | review | Cloud Director 10.6 lets an organization administer others (sub-provider); VCF Automation has no three-tier tenancy. | Model it as provider-side delegation plus organization roles and record the deviation. |
 | `VCFA-NAMED-DISKS` | Named disks | Cloud Director migration | review | Independent disks are not covered by the published migration pages. | Confirm in the migration guide; otherwise plan to move their data to VM disks. |
+| `VCFOPS-VERSION-BEHIND` | VCF component behind VCF 9.1.2 | VCF Operations | review | The component runs an older version than the bill of materials of VCF 9.1.2, the project's target release. Fleet components are upgraded first, then each instance. | Plan the upgrade in VCF Operations › Manage › Fleet Management › Lifecycle. Fleet first, then each instance: VCF Operations, then SDDC Manager and the VCF Management Services (Fleet Lifecycle, SDDC Lifecycle, software depot), then NSX, vCenter and ESX of the management domain, then workload domains and the optional components. From 9.1.1, Fleet Lifecycle is patched before anything else. |
 
 ## Compatibility with the target vSphere release (11)
 
@@ -99,7 +100,7 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `HCL-IO-NOT-LISTED` | I/O device not listed for ESXi 9.1 in the Compatibility Guide | Hardware | high | The adapter is in the uploaded IO Devices list, but not for ESXi 9.1. | Replace the adapter or confirm a certified driver for the exact device before the upgrade. |
 | `HCL-GPU-NOT-LISTED` | GPU not listed for ESXi 9.1 in the Compatibility Guide | Hardware | medium | The GPU (a host's physical GPU, or the one behind a VM class's vGPU profile) is in the uploaded GPUs list, but not for ESXi 9.1. | Plan a GPU refresh, or keep GPU workloads on a certified release. |
 
-## Estate health (63)
+## Estate health (79)
 
 | Rule | Check | Area | Severity | Why it matters | Recommendation |
 |---|---|---|---|---|---|
@@ -166,4 +167,20 @@ A rule can belong to more than one track; it is listed under the first that appl
 | `VCD-EDGE-CLUSTER-LOAD` | NSX edge cluster busy | Cloud Director | medium | The edge cluster's nodes carry the tenants' gateway services (NAT, firewall, VPN, load balancing); sustained load this high leaves no room for a node failure. | Add edge nodes, use larger nodes, or move edge gateways to another edge cluster. |
 | `VCD-IP-SPACE-USAGE` | IP Space running out of addresses | Cloud Director | medium | Tenants allocate NAT and load balancer addresses from this IP Space; at this use new allocations may soon fail. | Add a range to the IP Space, or reclaim unused floating IPs. |
 | `VCD-VM-NOT-IN-VCENTER` | Cloud Director VM not found in its vCenter export | Cloud Director | low | The vCenter export of this VM's vCenter is imported, but the VM is not in it: the exports were taken at different times, or the VM was moved or deleted in vCenter outside Cloud Director. | Re-collect both exports at the same time; if the VM really is gone, clean it up in Cloud Director. |
+| `VCFOPS-CERT-EXPIRED` | VCF certificate expired | VCF Operations | critical | A fleet-managed certificate has expired: connections to the appliance fail or warn, and VCF workflows that talk to it (upgrades, password rotation, backups) stop. | Replace or renew it from VCF Operations › Manage › Fleet Management › Certificates (generate a CSR or renew with the configured CA), then check the dependent services. |
+| `VCFOPS-CERT-EXPIRING` | VCF certificate expiring soon | VCF Operations | high | A fleet-managed certificate expires within the warning window of the export. | Renew it before it expires (VCF Operations › Manage › Fleet Management › Certificates), or check that auto renewal works. |
+| `VCFOPS-CERT-RENEW-FAILED` | Certificate auto renewal failed | VCF Operations | medium | VCF Operations tried to renew the certificate automatically and failed; it will expire unless someone acts. | Fix the cause (certificate authority reachable, template and credentials valid) and renew it manually once. |
+| `VCFOPS-PASSWORD-EXPIRED` | VCF account password expired | VCF Operations | high | A fleet-managed account's password has expired: VCF can no longer use it for lifecycle tasks, and people cannot sign in with it. | Update or remediate the password from VCF Operations › Manage › Fleet Management › Passwords. |
+| `VCFOPS-PASSWORD-EXPIRING` | VCF account password expiring soon | VCF Operations | medium | A fleet-managed password expires within the warning window of the export. | Update it before it expires (VCF Operations › Manage › Fleet Management › Passwords), or schedule its rotation. |
+| `VCFOPS-PASSWORD-POLICY` | Not compliant with the password policy | VCF Operations | medium | Accounts do not meet the fleet's password policy (length, complexity, expiry): audits flag them and rotation may produce passwords the appliance refuses. | Remediate the component group from VCF Operations › Manage › Fleet Management › Passwords (password policies). |
+| `VCFOPS-COMPONENT-STATUS` | VCF component not running | VCF Operations | high | Fleet Lifecycle does not report the component as running (or its import into the fleet failed): the service it provides is down or unmanaged. | Check the component in VCF Operations › Manage › Fleet Management › Lifecycle and retry the import or the failed task. |
+| `VCFOPS-NODE-STATUS` | VCF component node not running | VCF Operations | medium | One node of a clustered component is not running: the component works with less redundancy. | Restart or redeploy the node from Fleet Lifecycle. |
+| `VCFOPS-SERVICE-CERT` | Management service certificate expiring | VCF Operations | medium | A management service's own certificate (the endpoint VCF Operations talks to) has expired or expires soon. | Renew it through Fleet Lifecycle before it expires. |
+| `VCFOPS-NODE-SERVICE` | VCF Operations service not healthy | VCF Operations | medium | A service of the VCF Operations node reports a problem: collection, analytics or the fleet management pages may be degraded. | Check the service in VCF Operations › Administration › Cluster Management. |
+| `VCFOPS-FLEET-DOWN` | Fleet Lifecycle down | VCF Operations | critical | Fleet Lifecycle runs fleet-level lifecycle, certificates and passwords: while it is down none of these work. | Check the VCF Services Runtime and the Fleet Lifecycle service. |
+| `VCFOPS-SDDC-LIFECYCLE` | SDDC Lifecycle not healthy | VCF Operations | high | The instance's SDDC Lifecycle (SDDC Manager) is not healthy: domain lifecycle, host commissioning and upgrades of the instance are at risk. | Check the SDDC Lifecycle service and its last failed tasks before running any lifecycle operation. |
+| `VCFOPS-NO-BACKUP` | No scheduled backup of the instance | VCF Operations | high | The instance has backup settings but no scheduled full backup: SDDC Lifecycle, vCenter and NSX configuration could not be restored to a recent state. | Schedule full (and incremental) backups to the SFTP target in the instance's backup settings. |
+| `VCFOPS-INTEGRATION-STALE` | VCF integration not collecting | VCF Operations | medium | VCF Operations has not collected the instance for more than a day: its domains, health and inventory are stale. | Check the VCF integration's credentials and its cloud proxy in VCF Operations › Integrations. |
+| `VCFOPS-DOMAIN-STATE` | Domain not configured in VCF Operations | VCF Operations | low | VCF Operations knows the domain but does not collect it (not configured) or it was removed: it is not monitored, and its certificates and passwords may not be managed. | Configure the domain in the VCF integration, or confirm it was decommissioned on purpose. |
+| `VCFOPS-DOMAIN-NO-EXPORT` | Domain without a vCenter export | VCF Operations | info | The project has no vCenter export of this domain: its clusters, hosts and VMs are missing from the topology, capacity and readiness views. | Collect the domain's vCenter with VEAT Collector and import the export into this project. |
 

@@ -2207,6 +2207,13 @@ button.link {
 .tg-node.k-net_imported, .tg-node.k-net_direct { border-left-color: var(--serious); }
 .tg-node.k-vapp, .tg-node.k-namespace { border-left-color: #8e6bbf; }
 .tg-node.k-vm { border-left-color: var(--line-2); }
+.tg-node.k-fleet { border-left-color: #6a5acd; }
+.tg-node.k-instance { border-left-color: var(--accent); }
+.tg-node.k-domain_management { border-left-color: #00897b; }
+.tg-node.k-domain_workload { border-left-color: var(--good); }
+.tg-node.k-component { border-left-color: #8e6bbf; }
+.tg-node.k-cluster { border-left-color: #0277bd; }
+.tg-node.k-host { border-left-color: var(--line-2); }
 .tg-node.t-warn { background: var(--warn-wash); }
 .tg-node.t-crit { background: var(--crit-wash); }
 .tg-node.t-good .tg-l .ic { color: var(--good); }
@@ -2214,6 +2221,9 @@ button.link {
 .tg-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .tg-legend i { display: inline-block; width: 4px; height: 14px; border-radius: 2px; background: var(--neutral); }
 .tg-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.attn-list { display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+.attn-list > div { display: flex; gap: 8px; align-items: baseline; }
+.attn-list > div .badge { flex: none; }
 .how-tool { color: var(--good); }
 .tg-legend i.k-pgw { background: #6a5acd; }
 .tg-legend i.k-edge, .tg-legend i.k-tgw { background: var(--accent); }
@@ -2222,5 +2232,12 @@ button.link {
 .tg-legend i.k-iso { background: var(--neutral); }
 .tg-legend i.k-imp { background: var(--serious); }
 .tg-legend i.k-vapp, .tg-legend i.k-ns { background: #8e6bbf; }
+.tg-legend i.k-fleet { background: #6a5acd; }
+.tg-legend i.k-instance { background: var(--accent); }
+.tg-legend i.k-mgmt { background: #00897b; }
+.tg-legend i.k-wld { background: var(--good); }
+.tg-legend i.k-comp { background: #8e6bbf; }
+.tg-legend i.k-cluster { background: #0277bd; }
+.tg-legend i.k-host { background: var(--line-2); }
 table.t td.w-sm { max-width: 220px; min-width: 140px; }
 table.t td.w-lg { min-width: 340px; }

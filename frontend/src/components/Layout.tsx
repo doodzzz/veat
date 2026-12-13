@@ -177,6 +177,9 @@ export function ProjectShell() {
                 {Boolean(project.stats.vcd_sites) && (
                   <Item to={`${base}/cloud-director`} icon="cloud">Cloud Director</Item>
                 )}
+                {Boolean(project.stats.vcfops_sites) && (
+                  <Item to={`${base}/vcf-operations`} icon="vmw-app">VCF Operations</Item>
+                )}
                 {Boolean(project.stats.gpus || project.stats.vm_gpus) && (
                   <Item to={`${base}/gpus`} icon="gpu">GPUs</Item>
                 )}
@@ -218,7 +221,7 @@ export function NeedsData({ children }: { children: ReactNode }) {
     return (
       <div className="page">
         <Empty title="No data in this project yet">
-          <p style={{ marginBottom: 14 }}>Import an RVTools or VEAT Collector export (vCenter or Cloud Director) to start the analysis.</p>
+          <p style={{ marginBottom: 14 }}>Import an RVTools or VEAT Collector export (vCenter, Cloud Director or VCF Operations) to start the analysis.</p>
           <Link className="btn primary" to={`/p/${project.id}/sources`}><Icon name="upload" /> Import RVTools</Link>
         </Empty>
       </div>

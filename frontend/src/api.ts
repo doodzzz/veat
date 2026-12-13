@@ -78,6 +78,9 @@ export interface ProjectStats {
   vcd_sites?: number;
   vcd_orgs?: number;
   vcd_vms?: number;
+  vcfops_sites?: number;
+  vcf_instances?: number;
+  vcf_domains?: number;
   refpack?: string;
   target_version?: string;
   analysis_seconds?: number;

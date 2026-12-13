@@ -556,16 +556,54 @@ def _cd_entities() -> list[Entity]:
 
 ENTITIES.update({e.key: e for e in _cd_entities()})
 
+# VCF Operations (VEAT Collector 1.10+): every sheet but the metadata, in group "VCF Operations".
+_VO_LABELS = {
+    "vo_site": "Fleet", "vo_node_service": "VCF Operations services", "vo_instance": "VCF instances", "vo_domain": "Domains",
+    "vo_component": "Components", "vo_component_node": "Component nodes", "vo_mgmt_service": "Management services",
+    "vo_release": "Release versions", "vo_certificate": "Certificates", "vo_ca": "Certificate authorities",
+    "vo_password": "Password accounts", "vo_pw_policy": "Password policies", "vo_pw_compliance": "Password policy compliance",
+    "vo_pw_component": "Password policy components", "vo_inventory": "VCF integration inventory",
+    "vo_property": "VCF integration properties", "vo_health": "VCF Operations health",
+}
+_VO_DERIVED = {
+    "vo_instance": ("vo_instance_x", "release:VCF release\ncomponents_behind:Components behind:int\ndomains_linked:Domains with a vCenter export:int"),
+    "vo_domain": ("vo_domain_x", "vc_export:vCenter export\nclusters:Clusters:int\nhosts_vc:Hosts (vCenter export):int\nesx_ops:ESX hosts (VCF Operations):int\n-vms:VMs:int"),
+    "vo_component": ("vo_component_x", "bom_version:Target version\nbehind:Behind target:bool"),
+}
+
+
+def _vo_entities() -> list[Entity]:
+    from ..rvtools.schema import VCFOPS_TABS  # noqa: PLC0415
+    out = []
+    for t in VCFOPS_TABS:
+        if t.table not in _VO_LABELS:
+            continue
+        table, extra = _VO_DERIVED.get(t.table, (t.table, ""))
+        cols = []
+        for i, c in enumerate(t.columns):
+            if c.name == "ops_server":
+                continue
+            hidden = i >= 10 or c.name.endswith("_id") or c.name in ("identifiers", "issued_to", "san_ip", "chain_role")
+            cols.append(Col(c.name, c.label or c.name, _cd_fmt(c.name, c.type), not hidden))
+        cols += list(_cols(extra)) if extra else []
+        cols.append(Col("ops_server", "VCF Operations", "text", False))
+        out.append(Entity(t.table, _VO_LABELS[t.table], table, tuple(cols), t.columns[0].name, "VCF Operations"))
+    return out
+
+
+ENTITIES.update({e.key: e for e in _vo_entities()})
+
 OPS = {"eq": "=", "ne": "<>", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
 
 
-def describe(gpus: bool = True, vcd: bool = False) -> list[dict[str, Any]]:
+def describe(gpus: bool = True, vcd: bool = False, vcfops: bool = False) -> list[dict[str, Any]]:
     """The grid types for the Inventory page; the GPU grids only when the project has GPU data (VEAT Collector 1.6+),
-    the Cloud Director grids only when it holds a Cloud Director export (VEAT Collector 1.8+)."""
+    the Cloud Director grids only when it holds a Cloud Director export (VEAT Collector 1.8+), the VCF Operations
+    grids only with a VCF Operations export (VEAT Collector 1.10+)."""
     return [{"key": e.key, "label": e.label, "group": e.group, "sort": e.sort,
              "columns": [{"key": c.key, "label": c.label, "fmt": c.fmt, "default": c.default} for c in e.columns]}
             for e in ENTITIES.values() if e.key != "findings" and (gpus or e.group != "GPUs")
-            and (vcd or e.group != "Cloud Director")]
+            and (vcd or e.group != "Cloud Director") and (vcfops or e.group != "VCF Operations")]
 
 
 def _where(e: Entity, q: str | None, filters: list[dict] | None, extra: tuple[str, list] | None) -> tuple[str, list]:

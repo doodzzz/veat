@@ -840,7 +840,6 @@ def _cloud(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
     if prov:
         c.text(sl, LEFT, y, W - LEFT - RIGHT, 0.5, [clip(" ".join(x["detail"] for x in prov), 220)], size=12, color=TONE["crit"], bold=True)
         y += 0.55
-    conn = {"baseline": "Default Outbound NAT", "public": "Public subnets"}
     rows_ = []
     for o in orgs[:12]:
         v = (tg.get((o["source_id"], o["name"])) or {}).get("vcfa") or {}
@@ -849,9 +848,45 @@ def _cloud(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
         rows_.append([clip(o["name"], 22), {"text": label(o["verdict"]), "tone": tone(o["verdict"])},
                       f"{len(v.get('namespaces') or [])} / {len(v.get('vpcs') or [])} / {len(v.get('transit_gateways') or [])}",
                       clip(f"{dz.get('tgw', '?')}, {dz.get('provider_gateway', '?')}", 22),
-                      conn.get(dz.get("connectivity"), f"Design {dz.get('connectivity')}") if dz else "–", clip(gaps or "–", 110)])
+                      clip(dz.get("connectivity_label") or "–", 20), clip(gaps or "–", 110)])
     c.table(sl, LEFT, y, [("Organization", 2.0, "l"), ("Migration", 1.25, "l"), ("NS / VPC / TGW", 1.35, "c"), ("Transit gateway", 1.85, "l"),
                           ("Connectivity", 1.65, "l"), ("Gaps to plan", 4.03, "l")], rows_, size=10, row_h=0.5)
+
+
+def _vcfops(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
+    """The VCF fleet from its VCF Operations export: instances, versions against the target, certificates and passwords."""
+    vo = d.get("vcfops")
+    if not vo or not vo.get("instances"):
+        return
+    s, fl = vo["summary"], (vo["fleets"] or [{}])[0]
+    target = d["settings"].get("vcf_release", "")
+    expired = s["certs_expired"] + s["pw_expired"]
+    title = (f"{plural(s['instances'], 'VCF instance')}: {s['components_behind']}/{plural(s['components'], 'component')} behind {target}"
+             + (f", {num(expired)} credential{'s' if expired != 1 else ''} expired" if expired else ""))
+    sl = c.slide(title, "Current state · VCF Operations",
+                 notes="From the VEAT Collector VCF Operations export (VCF Operations 9.1 or later, read only). Versions are compared with the "
+                       f"bill of materials of VCF {target} that Fleet Lifecycle lists; certificates and passwords use the export's warning windows. "
+                       "Domains are matched to the vCenter exports by name.")
+    cards = [(num(s["instances"]), "VCF instances", f"{plural(s['domains_configured'], 'domain')} configured · {num(s['mgmt_domains'])} management", None),
+             (f"{num(s['domains_linked'])}/{num(s['domains_configured'])}", "Domains with a vCenter export",
+              f"{plural(s['clusters'] or 0, 'cluster')} · {plural(s['hosts_vc'] or 0, 'host')}", None),
+             (num(s["components_behind"]), f"Behind VCF {target}", f"of {plural(s['components'], 'component')} · VCF Operations {fl.get('version') or '?'}",
+              "warn" if s["components_behind"] else "good"),
+             (num(expired), "Expired certificates and passwords",
+              f"{plural(s['certs_expiring'], 'certificate')} and {plural(s['pw_expiring'], 'password')} expiring", "crit" if expired else "good")]
+    for i, (v, cap_, foot, t_) in enumerate(cards):
+        c.stat(sl, LEFT, TOP + i * 1.32, 3.3, 1.2, v, cap_, foot, t_)
+    c.text(sl, 4.2, TOP, W - RIGHT - 4.2, 0.3, ["VCF instances"], size=13, bold=True, color=INK)
+    rows_ = [[clip(i["instance"], 18), clip(str(i["release"] or "?"), 10), clip(str(i["status"] or "–"), 10),
+              f"{i['domains_configured']} / {i['domains']}", f"{i['components_behind']} / {i['components']}",
+              clip("Off" if i["full_backup"] == "Off" else str(i["full_backup"] or "–"), 22)] for i in vo["instances"][:6]]
+    c.table(sl, 4.2, TOP + 0.4, [("Instance", 2.0, "l"), ("Release", 1.15, "l"), ("Status", 1.25, "l"), ("Domains", 1.1, "c"),
+                                  ("Behind", 1.05, "c"), ("Full backup", 2.0, "l")], rows_, size=10.5, row_h=0.38)
+    top = [x for x in vo["checks"] if x["severity"] in ("critical", "high")][:6]
+    if top:
+        y = TOP + 0.5 + 0.38 * (len(rows_) + 1) + 0.3
+        c.text(sl, 4.2, y, W - RIGHT - 4.2, 0.3, ["Needs attention"], size=13, bold=True, color=INK)
+        c.text(sl, 4.2, y + 0.35, W - RIGHT - 4.2, 2.2, [clip(x["detail"], 110) for x in top], size=10.5, color=INK)
 
 
 def _supervisors(c: Canvas, d: dict[str, Any], f: dict[str, Any]) -> None:
@@ -1082,6 +1117,7 @@ def build(d: dict[str, Any]) -> bytes:
     _compat(c, d, f)
     _vcd(c, d, f)
     _cloud(c, d, f)
+    _vcfops(c, d, f)
     _supervisors(c, d, f)
     _readiness(c, d, f)
     _converge(c, d, f)

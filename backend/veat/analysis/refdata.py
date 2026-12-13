@@ -214,6 +214,11 @@ def vcfa_migration() -> dict[str, Any]:
     return load()["vcf"].get("vcfa_migration") or bundled()["vcf"]["vcfa_migration"]
 
 
+def vcf_operations() -> dict[str, Any]:
+    """VCF Operations facts: minimum release, upgrade order, console paths and sources (packs before 2026.12.5 lack them)."""
+    return load()["vcf"].get("vcf_operations") or bundled()["vcf"]["vcf_operations"]
+
+
 def source_url(key: str | None) -> str | None:
     """A reference pack source id (e.g. 'kb451182') as its URL."""
     return load().get("sources", {}).get(key or "") or bundled().get("sources", {}).get(key or "")

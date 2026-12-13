@@ -8,8 +8,9 @@ or none, with the texts of the reference pack (``vcf.vcfa_migration``).
 
 The suggested network design looks at the tenant's edge services: IPsec or BGP need a centralized transit gateway;
 NAT, gateway firewall rules, load balancing or static routes are stateful services that sit naturally on one; with
-none of these a distributed transit gateway is possible. The external connectivity design names the pattern (Default
-Outbound NAT on one exit, or the centralized transit gateway designs A-D) that keeps today's address behaviour.
+none of these a distributed transit gateway is possible. The external connectivity suggestion keeps today's address
+behaviour: Default Outbound NAT on one exit, public subnets, private subnets advertised to the enterprise, or one
+external connection per exit.
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ import re
 from typing import Any
 
 from . import refdata
+
+CONNECTIVITY = {"baseline": "Default Outbound NAT", "public": "Public subnets", "advertised": "Advertised private subnets",
+                "multi_exit": "One connection per exit"}
 
 HOW = {"tool": "Migration Tool", "partial": "Partial", "rebuild": "Rebuild", "verify": "Verify", "none": "No equivalent"}
 
@@ -241,9 +245,9 @@ def target(d: dict[str, Any], s: dict[str, Any] | None = None) -> dict[str, Any]
     advertised = any(x["type"].startswith("Private TGW subnet (advertised)") for x in subnets)
     public = any(x["type"] == "Public subnet" for x in subnets)
     if len(uplinks) >= 2:
-        conn = "D"
+        conn = "multi_exit"
     elif advertised:
-        conn = "B"
+        conn = "advertised"
     elif any_snat:
         conn = "baseline"
     elif public:
@@ -257,8 +261,7 @@ def target(d: dict[str, Any], s: dict[str, Any] | None = None) -> dict[str, Any]
         "tgw": "centralized" if central else "distributed",
         "tgw_text": dz["tgw_centralized"] if central else dz["tgw_distributed"],
         "tgw_reasons": sorted(set(org_reasons)),
-        "connectivity": conn, "connectivity_text": dz.get(conn, ""), "exits": uplinks,
-        "source": refdata.source_url(pack["sources"].get("designs")),
+        "connectivity": conn, "connectivity_label": CONNECTIVITY[conn], "connectivity_text": dz.get(conn, ""), "exits": uplinks,
     }
 
     # ------------------------------------------------------------- mapping table

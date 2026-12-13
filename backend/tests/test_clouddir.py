@@ -95,7 +95,7 @@ def test_mixed_workbook_is_refused(tmp_path):
     ws.write_row(1, 0, ["x", "10.6.2", "vcd"])
     wb.close()
     con = duckdb.connect()
-    with pytest.raises(importer.ImportError_, match="mixes vCenter sheets and Cloud Director"):
+    with pytest.raises(importer.ImportError_, match="mixes vCenter and Cloud Director sheets"):
         importer.import_file(con, path, path.name)
 
 
@@ -206,7 +206,7 @@ def test_tenant_topology(db):
 def test_vcf_automation_counterpart(db):
     n = clouddir.org_detail(db, S, sid(db), "nimbus-fintech")["vcfa"]
     assert n["org_type"] == "All Apps organization"
-    assert n["design"]["provider_gateway"] == "dedicated" and n["design"]["tgw"] == "centralized" and n["design"]["connectivity"] == "D"
+    assert n["design"]["provider_gateway"] == "dedicated" and n["design"]["tgw"] == "centralized" and n["design"]["connectivity"] == "multi_exit"
     assert {t["name"] for t in n["transit_gateways"]} == {"nimbus-prod-edge-tgw", "nimbus-dev-edge-tgw", "nimbus-fintech-default-tgw"}
     sub = {x["from"]: x for x in n["subnets"]}
     assert sub["nimbus-prod-web"]["type"] == "Private TGW subnet (advertised)"

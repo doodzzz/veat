@@ -62,7 +62,8 @@ class Tab:
     required: bool = False
     # Written only by VEAT Collector (Supervisors, VPCs, GPUs): an RVTools export never has it, so its absence is normal.
     collector_only: bool = False
-    # "vcenter" (RVTools / VEAT Collector vCenter workbook) or "vcd" (VEAT Collector Cloud Director workbook, 1.8+).
+    # "vcenter" (RVTools / VEAT Collector vCenter workbook), "vcd" (VEAT Collector Cloud Director workbook, 1.8+)
+    # or "vcfops" (VEAT Collector VCF Operations workbook, 1.10+).
     kind: str = "vcenter"
 
     @property
@@ -1545,9 +1546,272 @@ anonymized; b; Anonymized
 """),
 )
 
-TABS = TABS + VCD_TABS
+# ---------------------------------------------------------------------------------------------------------------
+# VCF Operations, as VEAT Collector 1.10+ writes it (`collect --source vcfops`, VCF Operations 9.1 or later): a
+# separate workbook `VEAT-Collector_vcfops_export_<VCF Operations>_<stamp>.xlsx` whose 18 sheets all start with
+# "vcfops" and end with `VCF Operations`. Tables are named vo_*.
+
+def _ops(sheet: str, table: str, spec: str, required: bool = False) -> Tab:
+    return _tab(sheet, table, spec + "\nops_server; s; VCF Operations", required=required, collector_only=True, kind="vcfops")
+
+
+VCFOPS_TABS: tuple[Tab, ...] = (
+    _ops("vcfopsSite", "vo_site", """
+version; s; VCF Operations version
+node_status; s; Node status
+fleet_version; s; Fleet Lifecycle version
+fleet_target; s; Fleet Lifecycle target version
+available_targets; s; Available target versions
+fleet_up; b; Fleet Lifecycle up
+fleet_address; s; Fleet Lifecycle address
+instances; i; VCF instances
+domains; i; Domains
+fleet_components; i; Fleet components
+instance_components; i; Instance components
+mgmt_services; i; Management services
+certificates; i; Certificates
+certs_expired; i; Expired certificates
+certs_expiring; i; Certificates expiring within N days
+passwords; i; Password accounts
+pw_expired; i; Expired passwords
+pw_expiring; i; Passwords expiring within N days
+policies; i; Password policies
+roles; s; Roles of the account
+""", required=True),
+    _ops("vcfopsNodeService", "vo_node_service", """
+service; s; Service
+health; s; Health
+details; s; Details
+started; t; Started
+uptime_hours; f; Uptime (hours)
+started_by; s; Started by
+"""),
+    _ops("vcfopsInstance", "vo_instance", """
+instance; s; Instance
+is_primary; b; Primary
+sddc_group; s; SDDC group
+sddc_group_fqdn; s; SDDC group FQDN
+sddc_lcm; s; SDDC Lifecycle
+mgmt_vcenter; s; Management vCenter
+runtime; s; VCF Services Runtime
+depot; s; Software depot
+status; s; Status
+domains; i; Domains
+configured_domains; i; Configured domains
+full_backup; s; Full backup
+incremental_backup; s; Incremental backup
+backup_retention; s; Backup retention
+backup_storage; s; Backup storage
+integration; s; VCF integration
+integration_message; s; Integration message
+last_collected; t; Last collected
+resources_collected; i; Resources collected
+group_cert_expires; t; SDDC group certificate expires
+depot_cert_expires; t; Software depot certificate expires
+"""),
+    _ops("vcfopsDomain", "vo_domain", """
+instance; s; Instance
+domain; s; Domain
+type; s; Type
+domain_id; s; Domain ID
+vcenter; s; vCenter
+state; s; State in VCF Operations
+health; s; Health
+certificates; i; Certificates
+certs_bad; i; Certificates expired or expiring
+passwords; i; Password accounts
+pw_bad; i; Passwords expired or expiring
+"""),
+    _ops("vcfopsComponent", "vo_component", """
+scope; s; Scope
+instance; s; Instance
+component; s; Component
+version; s; Version
+type; s; Type
+deployment; s; Deployment
+size; s; Size
+fqdn; s; FQDN
+status; s; Status
+nodes; i; Nodes
+vcenter; s; vCenter
+runtime; s; VCF Services Runtime
+runtime_type; s; Runtime cluster type
+import_status; s; Import status
+cert_expires; t; Certificate expires
+cert_days; i; Certificate days left
+component_id; s; Component ID
+"""),
+    _ops("vcfopsComponentNode", "vo_component_node", """
+component; s; Component
+node; s; Node
+instance; s; Instance
+node_type; s; Node type
+fqdn; s; FQDN
+ip; s; IP address
+version; s; Version
+size; s; Size
+status; s; Status
+"""),
+    _ops("vcfopsMgmtService", "vo_mgmt_service", """
+scope; s; Scope
+instance; s; Instance
+service; s; Service
+version; s; Version
+type; s; Type
+status; s; Status
+fqdn; s; FQDN
+runtime; s; VCF Services Runtime
+registered; b; Registered in VCF Operations
+endpoint; s; Endpoint
+cert_subject; s; Certificate subject
+cert_expires; t; Certificate expires
+cert_days; i; Certificate days left
+"""),
+    _ops("vcfopsReleaseVersion", "vo_release", """
+release; s; VCF release
+component; s; Component
+type; s; Type
+lifecycle_by; s; Lifecycle by
+versions; s; Versions
+"""),
+    _ops("vcfopsCertificate", "vo_certificate", """
+appliance; s; Appliance
+appliance_fqdn; s; Appliance FQDN
+instance; s; Instance
+domain; s; Domain
+vcf_component; s; VCF component
+endpoint; s; Endpoint
+category; s; Category
+purpose; s; Purpose
+chain_role; s; Chain role
+issued_to_cn; s; Issued to (CN)
+issued_to; s; Issued to
+issued_by; s; Issued by
+san_dns; s; SAN DNS
+san_ip; s; SAN IP
+ca_type; s; CA type
+status; s; Status
+days; i; Days to expire
+expires; t; Expires
+expiry_state; s; Expiry state
+auto_renew; s; Auto renew
+auto_renew_status; s; Auto renew status
+auto_renew_failure; s; Auto renew failure
+management_level; s; Management level
+"""),
+    _ops("vcfopsCertAuthority", "vo_ca", """
+type; s; Type
+server_url; s; Server URL
+template; s; Template
+auth; s; Authentication
+client_cn; s; Client certificate CN
+client_expires; t; Client certificate expires
+client_thumbprint; s; Client certificate thumbprint
+common_name; s; Common name
+organization; s; Organization
+org_unit; s; Organization unit
+locality; s; Locality
+state; s; State
+country; s; Country
+"""),
+    _ops("vcfopsPassword", "vo_password", """
+appliance; s; Appliance
+appliance_fqdn; s; Appliance FQDN
+instance; s; Instance
+domain; s; Domain
+user; s; User
+account_type; s; Account type
+credential_type; s; Credential type
+alias; s; Alias
+managed_by; s; Managed by
+cluster_account; s; Cluster account
+status; s; Status
+last_changed; t; Last changed
+age_days; i; Password age (days)
+expires; t; Expires
+days; i; Days to expire
+expiry_state; s; Expiry state
+"""),
+    _ops("vcfopsPasswordPolicy", "vo_pw_policy", """
+policy; s; Policy
+fleet_wide; b; Fleet-wide
+min_length; i; Minimum length
+min_lower; i; Minimum lowercase
+min_upper; i; Minimum uppercase
+min_numeric; i; Minimum numeric
+min_special; i; Minimum special
+history; i; Password history
+expiration_days; i; Expiration (days)
+warning_days; i; Warning (days)
+lockout_failures; i; Lockout after failures
+lockout_period_s; i; Lockout period (s)
+failure_interval_s; i; Failure interval (s)
+created; t; Created
+updated; t; Updated
+policy_id; s; Policy ID
+"""),
+    _ops("vcfopsPolicyCompliance", "vo_pw_compliance", """
+level; s; Level
+component_group; s; Component group
+fqdn; s; FQDN
+policy; s; Policy
+compliance; s; Compliance
+checked; t; Checked
+last_task; s; Last task
+"""),
+    _ops("vcfopsPolicyComponent", "vo_pw_component", """
+component; s; Component
+resource; s; Resource
+fqdn; s; FQDN
+resource_type; s; Resource type
+compliance; s; Compliance
+checked; t; Checked
+clustered; b; Clustered
+current; s; Current constraints
+desired; s; Desired constraints
+"""),
+    _ops("vcfopsInventory", "vo_inventory", """
+resource_kind; s; Resource kind
+name; s; Name
+health; s; Health
+health_score; f; Health score
+state; s; State
+collection_status; s; Collection status
+integration; s; VCF integration
+identifiers; s; Identifiers
+adapter_kind; s; Adapter kind
+created; t; Created
+"""),
+    _ops("vcfopsProperty", "vo_property", """
+resource_kind; s; Resource kind
+resource; s; Resource
+property; s; Property
+value; s; Value
+"""),
+    _ops("vcfopsHealth", "vo_health", """
+name; s; Name
+kind; s; Kind
+instance; s; Instance
+message; s; Message
+"""),
+    _ops("vcfopsMetaData", "vo_meta", """
+version; s; VCF Operations version
+collector_version; s; VEAT-Collector version
+created; t; xlsx creation datetime
+time_zone; s; Time zone
+anonymized; b; Anonymized
+cert_warn_days; i; Certificate warning (days)
+password_warn_days; i; Password warning (days)
+"""),
+)
+
+TABS = TABS + VCD_TABS + VCFOPS_TABS
 # The Cloud Director tables (VEAT Collector 1.8+).
 VCD_TABLES = tuple(t.table for t in VCD_TABS)
+# The VCF Operations tables (VEAT Collector 1.10+).
+VCFOPS_TABLES = tuple(t.table for t in VCFOPS_TABS)
+# What each source kind is called, for messages.
+KIND_LABEL = {"vcenter": "vCenter", "vcd": "Cloud Director", "vcfops": "VCF Operations"}
 
 # The Supervisor/VPC tables, for code that treats them as a group.
 WCP_TABLES = tuple(t.table for t in TABS if t.collector_only and t.table.startswith(("sv", "nsx_")))

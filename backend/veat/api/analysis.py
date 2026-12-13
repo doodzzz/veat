@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response, StreamingResponse
 
 from .. import auth, store
-from ..analysis import bundle, clouddir, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd
+from ..analysis import bundle, clouddir, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd, vcfops
 from ..analysis import settings as settings_mod
 from .common import Json, get_project, reader
 
@@ -198,6 +198,25 @@ def cloud_director_org(pid: str, source: int = Query(ge=1), name: str = Query(mi
     return Json(detail)
 
 
+@router.get("/vcf-operations")
+def vcf_operations(pid: str) -> Json:
+    """VCF Operations from VEAT Collector VCF Operations exports: fleet, instances, domains, components, certificates,
+    passwords and the findings."""
+    cur, _ = reader(pid)
+    if not vcfops.present(cur):
+        raise HTTPException(404, "No VCF Operations export in this project.")
+    return Json(vcfops.overview(cur))
+
+
+@router.get("/vcf-operations/topology")
+def vcf_operations_topology(pid: str) -> Json:
+    """The fleet topology: fleet, VCF instances, domains, clusters and hosts (from the domains' vCenter exports)."""
+    cur, _ = reader(pid)
+    if not vcfops.present(cur):
+        raise HTTPException(404, "No VCF Operations export in this project.")
+    return Json(vcfops.topology(cur))
+
+
 @router.get("/vcd")
 def vcd_overview(pid: str) -> Json:
     cur, s = reader(pid)
@@ -293,7 +312,8 @@ def _grid_args(entity: str, track: str | None) -> tuple[str, list] | None:
 @router.get("/inventory")
 def inventory_types(pid: str) -> Json:
     stats = get_project(pid)["stats"]
-    return Json(grid.describe(gpus=bool(stats.get("gpus") or stats.get("vm_gpus")), vcd=bool(stats.get("vcd_sites"))))
+    return Json(grid.describe(gpus=bool(stats.get("gpus") or stats.get("vm_gpus")), vcd=bool(stats.get("vcd_sites")),
+                              vcfops=bool(stats.get("vcfops_sites"))))
 
 
 @router.get("/grid/{entity}")

@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Row } from "../api";
 import { Icon } from "../components/icons";
 import { NeedsData } from "../components/Layout";
 import { RoleTags } from "../components/roles";
 import { SupervisorChips } from "../components/supervisor";
-import { Badge, Drawer, ErrorBox, Loading, PageHead, Segmented, label, tone, toneColor, useTip } from "../components/ui";
+import { Badge, Drawer, ErrorBox, Loading, PageHead, Segmented, Tabs, label, tone, toneColor, useTip } from "../components/ui";
+import { VcfTopology } from "../components/VcfTopology";
 import { date, gib, int, mib, pct, plural, ratio, speed } from "../format";
 import { usePid, useProject, useView } from "../hooks";
 
@@ -70,7 +71,7 @@ function HostDetail({ host, pid, onClose }: { host: Row; pid: string; onClose: (
   );
 }
 
-function TopologyBody() {
+function VsphereTopology() {
   const pid = usePid();
   const { data: project } = useProject();
   const { data, error, isLoading } = useView<{ clusters: Row[]; hosts: Row[] }>("topology");
@@ -101,8 +102,7 @@ function TopologyBody() {
   const match = (h: Row) => !needle || [h.host, h.model, h.cpu_model, h.esx_label, h.cluster].some((v) => String(v ?? "").toLowerCase().includes(needle));
 
   return (
-    <div className="page">
-      <PageHead title="Topology" sub="vCenter › datacenter › cluster › host. Each square is one host; choose what its colour means." />
+    <>
       <div className="row" style={{ marginBottom: 12 }}>
         <Segmented label="Colour hosts by" value={mode} onChange={setMode} options={[
           { key: "readiness", label: "VCF 9.1 readiness" }, { key: "compat", label: `CPU support (${target})` },
@@ -163,6 +163,32 @@ function TopologyBody() {
         </section>
       ))}
       {selected && <HostDetail host={selected} pid={pid} onClose={() => setSelected(null)} />}
+    </>
+  );
+}
+
+type View = "vsphere" | "vcf";
+
+function TopologyBody() {
+  const { data: project } = useProject();
+  const [params, setParams] = useSearchParams();
+  const hasVcf = Boolean(project?.stats.vcfops_sites);
+  const hasVc = Boolean(project?.stats.vcenters);
+  const view: View = hasVcf && (params.get("view") === "vcf" || !hasVc) ? "vcf" : "vsphere";
+  const setView = (v: View) => setParams(v === "vcf" ? { view: "vcf" } : {}, { replace: true });
+  return (
+    <div className="page">
+      <PageHead title="Topology" sub={view === "vcf"
+        ? "VCF fleet › VCF instances › management and workload domains › clusters › hosts, from VCF Operations and the domains' vCenter exports."
+        : "vCenter › datacenter › cluster › host. Each square is one host; choose what its colour means."} />
+      {hasVcf && (
+        <div style={{ marginBottom: 12 }}>
+          <Tabs<View> value={view} onChange={setView} tabs={[
+            { key: "vsphere", label: "vSphere", count: project?.stats.clusters ?? null },
+            { key: "vcf", label: "VCF Operations", count: project?.stats.vcf_instances ?? null }]} />
+        </div>
+      )}
+      {view === "vcf" ? <VcfTopology /> : <VsphereTopology />}
     </div>
   );
 }

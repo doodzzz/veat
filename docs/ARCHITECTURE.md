@@ -30,6 +30,8 @@
 | `veat/analysis/clouddir.py` | Cloud Director exports (VEAT Collector 1.8): the derived `cd_*_x` tables and the vCenter join, the Cloud Director read models (overview, organizations, one organization with its tenant topology), the provider-wide and per-organization migration checks and verdicts |
 | `veat/analysis/vcfa.py` | One organization's VCF Automation counterpart: mapping, transit gateways, VPCs, subnets, vSphere Namespaces, region quotas, design, gaps and the target graph |
 | `veat/analysis/vcdrules.py` | The `VCD-*` health and `VCFA-*` migration rules over the Cloud Director tables |
+| `veat/analysis/vcfops.py` | VCF Operations exports (VEAT Collector 1.10): the derived `vo_*` tables (the domains' vCenter link, the target release's bill of materials and each component against it, instance and domain roll-ups), the VCF Operations read model and the fleet topology |
+| `veat/analysis/vcfopsrules.py` | The `VCFOPS-*` rules over the VCF Operations tables |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
 | `veat/analysis/bundle.py` | Reporting bundle: collects every read model once, writes the numbered CSV files, the README index, the workbook and the presentation into one ZIP |
@@ -56,10 +58,10 @@ RVTools .xlsx ──calamine──> rows ──csv──> DuckDB read_csv (all V
                                               │  derive.py (joins + reference pack lookups)
                                               ▼
               vm_x, host_x, cluster_x, datastore_x, ds_host, dvs_host, src_x
-                                              │  network.py, vcd.py, supervisor.py, clouddir.py
+                                              │  network.py, vcd.py, supervisor.py, clouddir.py, vcfops.py
                                               ▼
               pg_x, nic_x, vm_ip, vmk_x, vcd_vm, sv_x, sv_cluster, sv_ns_x, sv_svc_x, ipblock_x,
-              cd_vm_x, cd_edge_x, cd_net_x, cd_nic_x, cd_vdc_x, cd_org_x
+              cd_vm_x, cd_edge_x, cd_net_x, cd_nic_x, cd_vdc_x, cd_org_x, vo_component_x, vo_domain_x, vo_instance_x
                                               │  rules.py (one INSERT … SELECT per rule)
                                               ▼
               finding, rule ──> finding_v ──> readiness_hit, host_readiness, cluster_readiness
@@ -78,10 +80,10 @@ half-analysed project. A failed import rolls back completely.
   `%` signs, several date formats and Excel's float representation of integers.
 - **Scale.** Workbooks over 4 MB are staged by up to four worker processes (one sheet each, `spawn`
   context). If worker processes are unavailable the import continues in-process.
-- **Identity.** A source is one vCenter, or one Cloud Director (`source.kind` = `vcenter` or `vcd`). Importing a
-  file whose vCenter (or Cloud Director, by its `VCD Server`) already exists in the project replaces that source.
-  Every table carries `source_id`, so names may repeat across vCenters. A file with both vCenter sheets and
-  Cloud Director (`vcd…`) sheets is refused.
+- **Identity.** A source is one vCenter, one Cloud Director or one VCF Operations (`source.kind` = `vcenter`, `vcd` or
+  `vcfops`). Importing a file whose vCenter (or Cloud Director, by its `VCD Server`, or VCF Operations, by its `VCF
+  Operations` column) already exists in the project replaces that source. Every table carries `source_id`, so names may
+  repeat across vCenters. A file that mixes the sheets of two kinds is refused. `src_x` holds vCenter sources only.
 
 ### Analysis details
 
@@ -155,13 +157,40 @@ half-analysed project. A failed import rolls back completely.
   without one), one VPC per Org VDC or VDC group, one subnet per network (type from the IP Spaces, route advertisement,
   BGP, sharing and SNAT), one vSphere Namespace per vApp (`<Org VDC>-<vApp>` as a DNS label), region quotas from the
   Org VDCs. The design: dedicated external connection when a provider gateway is dedicated to the organization;
-  centralized transit gateway when IPsec, BGP or a stateful service is in use, else distributed; connectivity
-  pattern D with several exits, B when private addresses are advertised, else Default Outbound NAT (or public
-  subnets).
+  centralized transit gateway when IPsec, BGP or a stateful service is in use, else distributed; connectivity: one
+  external connection per exit when there are several, advertised private subnets when private addresses are
+  advertised, else Default Outbound NAT (or public subnets).
 - **Checks** (`analysis/vcdrules.py`): health (`VCD-*`, track health) and migration (`VCFA-*`, track vcf with a
   readiness weight). The organization is written in the finding's `datacenter` column (NULL for provider-wide
   checks), so an organization's verdict is its worst finding plus the provider-wide ones. These findings never
   reach a vCenter cluster's readiness.
+
+### VCF Operations details (VEAT Collector 1.10+)
+
+- **Import.** The 18 sheets of a VCF Operations export load into `vo_*` tables (`schema.VCFOPS_TABS`, one `ops_server`
+  column each; only vcfopsSite is required). Two vcfopsSite headers carry the run's warning windows ("Certificates
+  expiring within 30 days"): the stager maps any `within <n> days` to the schema's `within N days`.
+- **Derived tables** (`analysis/vcfops.py`, built with the project's target release): `vo_vc_map` matches every vCenter
+  the export names (domains, management vCenters) to a vCenter export in the project (same name, else the same short
+  name); `vo_fleet` (VCF Operations, Fleet Lifecycle, export time and warning windows); `vo_bom` (the target release's
+  component versions from vcfopsReleaseVersion); `vo_component_x` (each component against it: `behind` / `ahead`, by
+  the bill of materials when the type is listed, else by the release number, since VCF 9 components share it);
+  `vo_esx` (ESX hosts per domain from certificates and password accounts); `vo_domain_x` (each domain with its vCenter
+  export, clusters, hosts, VMs); `vo_instance_x` (release from the SDDC Lifecycle component, components behind, domains
+  configured and linked, backup, hours since the integration collected).
+- **Fleet topology** (`vcfops.topology`): columns fleet, VCF instances (and fleet components), domains (and instance
+  components), clusters and hosts; components and hosts carry `parents` and show when their fleet, instance or cluster
+  is expanded. Clusters and hosts come from the vCenter export of each configured domain. The Topology page shows it as
+  a second tab next to the vSphere map; Explore › VCF Operations holds the tables.
+- **Links into the vCenter views**: `vcfops.vcenter_membership` marks the vCenters that are domains of a VCF instance
+  on the convergence page (the "Not already a VCF instance" check fails for both paths); `vcfops.cluster_roles` adds
+  the VCF domain to every cluster on Cluster roles and suggests Management for the cluster running the instance's
+  SDDC Lifecycle VM (matched by name).
+- **Checks** (`analysis/vcfopsrules.py`, category "VCF Operations"): certificates, passwords, policy compliance,
+  components and nodes, services, Fleet Lifecycle, SDDC Lifecycle, backups, the integration's last collection, domain
+  state and vCenter export coverage (track health), and `VCFOPS-VERSION-BEHIND` (tracks health and vcf, readiness
+  review). The instance goes in `datacenter` (NULL for fleet-level rows) and `cluster` stays empty, so no vCenter
+  cluster verdict changes.
 
 ### vSphere Supervisor details
 
@@ -281,7 +310,8 @@ case- and space-insensitive. Licensed cores per host are `CPUs × max(cores per 
 prefixed with an apostrophe. The presentation alone is `GET …/report-deck.pptx`. Slide titles state the
 message; status is never shown by colour alone (each badge has a glyph). The *Prepared by* line is the
 query-time project setting `report_prepared_by`. With a Cloud Director export the bundle adds eleven CSVs, five
-workbook sheets and two slides (`clouddir.targets` computes every organization's VCF Automation counterpart once).
+workbook sheets and two slides (`clouddir.targets` computes every organization's VCF Automation counterpart once); with
+a VCF Operations export, seven CSVs, six workbook sheets and one slide.
 
 ## Extending
 

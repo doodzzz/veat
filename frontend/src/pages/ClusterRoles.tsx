@@ -115,6 +115,7 @@ function ClusterRolesBody() {
         </div>
       ) },
     { key: "reason", label: "Why suggested", hidden: true },
+    { key: "vcf_domain", label: "VCF domain", hidden: !data.clusters.some((c) => c.vcf_domain), render: (c) => c.vcf_domain ?? <span className="muted">–</span> },
   ];
 
   const s = data.summary;

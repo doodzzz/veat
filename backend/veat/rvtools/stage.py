@@ -7,6 +7,7 @@ worker processes (one sheet each), which start by importing this module.
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 
 from python_calamine import CalamineWorkbook
@@ -32,7 +33,9 @@ def write_csv(table: str, rows: list[list], out: str, from_excel: bool) -> tuple
     alias = {a: c.name for c in tab.columns for a in c.aliases}
     header, present, seen = [], [], set()
     for i, raw in enumerate(rows[0]):
-        name = alias.get(norm(raw))
+        key = norm(raw)
+        # VCF Operations headers carry the run's warning window ("Certificates expiring within 30 days").
+        name = alias.get(key) or alias.get(re.sub(r"\bwithin \d+ days\b", "within n days", key))
         if name and name not in seen:
             seen.add(name)
             present.append(name)

@@ -18,7 +18,7 @@ import duckdb
 
 from .. import __version__
 from ..store import rows
-from . import clouddir, converge, deck, grid, memtier, mgmt, network, queries, refdata, report, roles, supervisor, vcd
+from . import clouddir, converge, deck, grid, memtier, mgmt, network, queries, refdata, report, roles, supervisor, vcd, vcfops
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -52,6 +52,7 @@ def collect(cur: Cur, project: dict[str, Any], s: dict[str, Any]) -> dict[str, A
         "vcd": vcd.overview(cur, s) if s.get("vcd_enabled") and not clouddir.present(cur) else None,
         "cloud": clouddir.overview(cur) if clouddir.present(cur) else None,
         "cloud_targets": clouddir.targets(cur, s) if clouddir.present(cur) else [],
+        "vcfops": vcfops.overview(cur) if vcfops.present(cur) else None,
         "supervisors": supervisor.overview(cur, s["vcf_release"]),
         "gpus": queries.gpus(cur),
         "memtier": memtier.analysis(cur, s),
@@ -342,6 +343,8 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
     cd = d.get("cloud")
     if cd:
         add_cloud(add, cur, d)
+    if d.get("vcfops"):
+        add_vcfops(add, d)
 
     sv = d["supervisors"]
     if sv.get("present"):
@@ -456,6 +459,49 @@ def csv_files(cur: Cur, d: dict[str, Any]) -> list[tuple[str, str, bytes]]:
     return out
 
 
+def add_vcfops(add: Any, d: dict[str, Any]) -> None:
+    """The VCF Operations CSVs."""
+    vo = d["vcfops"]
+    target = d["settings"].get("vcf_release", "")
+    add("vcf-instances", "VCF instances (VCF Operations): release, SDDC Lifecycle, management vCenter, backups, components behind the target",
+        _pick(vo["instances"], [
+            ("instance", "Instance"), ("release", "VCF release"), ("is_primary", "Primary"), ("status", "Status"), ("sddc_lcm", "SDDC Lifecycle"),
+            ("mgmt_vcenter", "Management vCenter"), ("domains", "Domains"), ("domains_configured", "Configured"),
+            ("domains_linked", "With a vCenter export"), ("components", "Components"), ("components_behind", f"Behind VCF {target}"),
+            ("full_backup", "Full backup"), ("incremental_backup", "Incremental backup"), ("integration", "VCF integration"),
+            ("last_collected", "Last collected"), ("clusters", "Clusters"), ("hosts_vc", "Hosts (vCenter exports)"), ("esx_ops", "ESX hosts (VCF Operations)")]))
+    add("vcf-domains", "Management and workload domains with their vCenter export, certificates and passwords",
+        _pick(vo["domains"], [
+            ("instance", "Instance"), ("label", "Domain"), ("type", "Type"), ("vcenter", "vCenter"), ("state", "State in VCF Operations"),
+            ("health", "Health"), ("vc_export", "vCenter export"), ("clusters", "Clusters"), ("hosts_vc", "Hosts"), ("vms", "VMs"),
+            ("certificates", "Certificates"), ("certs_bad", "Certificates expired or expiring"), ("passwords", "Password accounts"),
+            ("pw_bad", "Passwords expired or expiring"), ("domain_id", "Domain ID")]))
+    add("vcf-components", f"Fleet and instance components with their version and the VCF {target} bill of materials",
+        _pick([{**c, "behind_text": "yes" if c["behind"] else "no" if c["behind"] is False else ""} for c in vo["components"]], [
+            ("owner", "Fleet / instance"), ("component", "Component"), ("version", "Version"), ("bom_version", f"VCF {target} version"),
+            ("behind_text", "Behind"), ("deployment", "Deployment"), ("size", "Size"), ("fqdn", "FQDN"), ("status", "Status"),
+            ("nodes", "Nodes"), ("runtime", "VCF Services Runtime"), ("import_status", "Import status"), ("cert_days", "Certificate days left")]))
+    add("vcf-management-services", "Management services and the endpoint registered in VCF Operations",
+        _pick(vo["services"], [
+            ("scope", "Scope"), ("instance", "Instance"), ("service", "Service"), ("version", "Version"), ("status", "Status"), ("fqdn", "FQDN"),
+            ("runtime", "VCF Services Runtime"), ("registered", "Registered in VCF Operations"), ("endpoint", "Endpoint"),
+            ("cert_days", "Certificate days left")]))
+    add("vcf-certificates", "Fleet-managed certificates with their expiry state, soonest first",
+        _pick(vo["certificates"], [
+            ("expiry_state", "Expiry state"), ("days", "Days to expire"), ("appliance", "Appliance"), ("appliance_fqdn", "Appliance FQDN"),
+            ("instance", "Instance"), ("domain", "Domain"), ("issued_to_cn", "Issued to (CN)"), ("issued_by", "Issued by"), ("ca_type", "CA type"),
+            ("expires", "Expires"), ("auto_renew", "Auto renew"), ("auto_renew_failure", "Auto renew failure")]))
+    add("vcf-passwords", "Fleet-managed password accounts with their expiry state (no passwords), soonest first",
+        _pick(vo["passwords"], [
+            ("expiry_state", "Expiry state"), ("days", "Days to expire"), ("appliance", "Appliance"), ("appliance_fqdn", "Appliance FQDN"),
+            ("user", "User"), ("instance", "Instance"), ("domain", "Domain"), ("account_type", "Account type"), ("status", "Status"),
+            ("last_changed", "Last changed"), ("age_days", "Age (days)"), ("expires", "Expires")]))
+    add("vcf-operations-findings", "VCF Operations findings: certificates, passwords, components, backups, versions",
+        _pick(vo["checks"], [
+            ("severity", "Severity"), ("title", "Check"), ("instance", "Instance"), ("object", "Object"), ("detail", "Detail"),
+            ("recommendation", "What to do"), ("reference", "Reference"), ("rule_id", "Rule")]))
+
+
 def add_cloud(add: Any, cur: Cur, d: dict[str, Any]) -> None:
     """The Cloud Director and VCF Automation CSVs."""
     cd, tg = d["cloud"], d["cloud_targets"]
@@ -463,7 +509,7 @@ def add_cloud(add: Any, cur: Cur, d: dict[str, Any]) -> None:
     add("cloud-director-organizations", "VMware Cloud Director organizations (VEAT Collector) with their VCF Automation migration verdict and design",
         _pick([{**o, "idp": ", ".join(o["idps"]), "pvdc_list": ", ".join(o["pvdcs"]),
                 "tgw": (by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("design", {}).get("tgw"),
-                "conn": (by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("design", {}).get("connectivity"),
+                "conn": (by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("design", {}).get("connectivity_label"),
                 "ns": len((by.get((o["source_id"], o["name"])) or {}).get("vcfa", {}).get("namespaces", []))} for o in cd["orgs"]], [
             ("name", "Organization"), ("display_name", "Display name"), ("vdcs", "Org VDCs"), ("pvdc_list", "Provider VDCs"),
             ("vapps", "vApps"), ("vms", "VMs"), ("vms_on", "VMs on"), ("vcpu_on", "vCPU on"), ("mem_on_mib", "Memory on MiB"),

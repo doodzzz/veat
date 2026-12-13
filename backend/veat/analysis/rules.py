@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from . import hcl, refdata, supervisor, vcdrules
+from . import hcl, refdata, supervisor, vcdrules, vcfopsrules
 from .derive import STANDALONE
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -864,6 +864,7 @@ def build(s: dict[str, Any]) -> list[Rule]:
     ]
     # VMware Cloud Director (VEAT Collector 1.8+ Cloud Director exports): health and VCF Automation migration checks.
     rules += vcdrules.build(Rule, refdata.vcfa_migration(), src)
+    rules += vcfopsrules.build(Rule, release["id"], refdata.vcf_operations(), src)
     return rules
 
 

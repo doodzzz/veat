@@ -13,6 +13,7 @@ from typing import Any
 import duckdb
 
 from ..store import rows
+from . import vcfops
 
 Cur = duckdb.DuckDBPyConnection
 
@@ -38,13 +39,17 @@ def ensure(cur: Cur) -> None:
     cur.execute(DDL)
 
 
-def _suggest(r: dict[str, Any]) -> tuple[list[str], str]:
+def _suggest(r: dict[str, Any], vcf: dict[str, Any] | None = None) -> tuple[list[str], str]:
     name = (r["cluster"] or "").lower()
     tags: list[str] = []
     why: list[str] = []
+    if vcf and vcf.get("runs_lcm"):
+        # The cluster that runs the instance's SDDC Lifecycle is the management domain's management cluster.
+        tags.append("management")
+        why.append(f"runs the SDDC Lifecycle of VCF instance {vcf['instance']} ({vcf['domain']}, management domain)")
     named_mgmt = any(k in name for k in ("mgmt", "management", "mgt"))
     named_edge = "edge" in name
-    if r["mgmt_vms"] >= 2 or named_mgmt:
+    if (r["mgmt_vms"] >= 2 or named_mgmt) and "management" not in tags:
         tags.append("management")
         if r["mgmt_vms"]:
             why.append(f"{r['mgmt_vms']} management appliance{'s' if r['mgmt_vms'] != 1 else ''} ({r['mgmt_kinds']})")
@@ -55,6 +60,8 @@ def _suggest(r: dict[str, Any]) -> tuple[list[str], str]:
         why.append("name says edge" if named_edge else f"{r['edge_vms']} NSX Edge / Avi service engine VMs")
     if not tags:
         tags.append("workload_compute")
+        if vcf and vcf.get("type") == "Workload":
+            why.append(f"in workload domain {vcf['domain']} of VCF instance {vcf['instance']}")
         why.append("no management appliances; runs ordinary workloads" if r["vms"] else "no management appliances")
     elif "management" in tags and r["edge_vms"]:
         why.append(f"also hosts {r['edge_vms']} edge VM{'s' if r['edge_vms'] != 1 else ''}")
@@ -83,8 +90,11 @@ def listing(cur: Cur) -> list[dict[str, Any]]:
         {JOIN}
         WHERE NOT c.standalone
         ORDER BY c.vcenter, c.datacenter, c.cluster""")
+    vcf = vcfops.cluster_roles(cur)
     for r in out:
-        r["suggested"], r["reason"] = _suggest(r)
+        v = vcf.get((r["source_id"], r["cluster"]))
+        r["vcf_domain"] = f"{v['domain']} ({v['type'].lower()}, {v['instance']})" if v else None
+        r["suggested"], r["reason"] = _suggest(r, v)
         r["tags"] = [t for t in TAGS if t in (r["tags"] or [])]
     return out
 

@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.12.0
+
+**VCF Operations exports as a data source, the VCF fleet topology, and versions against the target release**
+
+* **Import**: the VEAT Collector 1.10 VCF Operations workbook (18 `vcfops…` sheets, VCF Operations 9.1 or later) is a
+  source of its own, in the same project as the vCenter and Cloud Director exports, or alone. Its warning windows
+  (certificates, passwords) are read from the export. A file that mixes the sheets of two kinds is refused.
+* **Explore › VCF Operations** (next to Cloud Director, shown when a VCF Operations export is imported): the fleet
+  (VCF Operations and Fleet Lifecycle versions, upgrades offered, node services, management services, what needs
+  attention), instances and domains (each domain with the vCenter export it matches, its clusters, hosts and VMs),
+  components and versions (fleet and instance components and nodes against the target release's bill of materials,
+  management services, release versions), certificates and passwords with their expiry state, certificate authorities,
+  password policies and compliance, the VCF integration's inventory, and the findings (VEAT's and the collector's).
+* **Topology › VCF Operations**: a second tab on the Topology page draws the fleet: VCF Operations → VCF instances →
+  management and workload domains → clusters → hosts, with clusters and hosts from the domains' vCenter exports;
+  fleet and instance components and the hosts open on demand; hover or select a box to follow its chain.
+* **Versions**: every component is compared with the bill of materials of the project's target VCF release (9.1.2 by
+  default), from Fleet Lifecycle's own release list, else with the release number.
+* **Rules** (reference pack 2026.12.5, `vcf.vcf_operations`): 17 `VCFOPS-*` checks — expired and expiring certificates
+  and passwords, failed auto renewals, password policy compliance, components and nodes not running, failed imports,
+  management service certificates, VCF Operations services, Fleet Lifecycle down, SDDC Lifecycle not healthy, no
+  scheduled backup, stale VCF integration, domains not configured or without a vCenter export, components behind the
+  target release (also a VCF 9.1 readiness review item). 165 rules in all, 75 automated readiness checks.
+* **vCenter link**: the convergence page marks a vCenter that VCF Operations lists as a domain of a VCF instance (it is
+  upgraded with its instance, not converged or imported); Cluster roles shows each cluster's VCF domain and suggests
+  Management for the cluster running an instance's SDDC Lifecycle.
+* **Inventory**: 17 VCF Operations grids. **Reports**: seven bundle CSVs, six workbook sheets and one slide.
+* **Cloud Director**: the VCF Automation tab no longer cites the external connectivity blog series; the connectivity
+  suggestions are named for what they do (Default Outbound NAT, public subnets, advertised private subnets, one
+  connection per exit), and the source is gone from the reference pack and the docs.
+* Fix: a Cloud Director or VCF Operations source no longer appears as a vCenter on the convergence page.
+* `scripts/gen_rvtools.py --vcfops PATH` writes a VCF Operations export consistent with the vCenter demo
+  (`examples/demo-veat-collector-vcfops.xlsx`).
+* Engine 9 (projects are re-analysed when opened). 263 tests (new `test_vcfops.py`).
+
 ## 1.11.0
 
 **Cloud Director exports as a data source, tenant topologies, and each tenant's VCF Automation counterpart**
@@ -21,8 +56,8 @@
   organization as a diagram (external connections → transit gateways → VPCs → subnets → vSphere Namespaces), the
   object mapping (carried by the tool, partly, to verify, to rebuild, none), the gaps, region quotas, transit
   gateways (centralized or distributed, and why), subnets with their type, namespaces, IP blocks, content libraries,
-  security and identity, and the suggested external connectivity design (after the *VCF 9.1 CTGW external
-  connectivity* series: dedicated or shared exit, Default Outbound NAT, Private-TGW advertisement, several exits).
+  security and identity, and the suggested external connectivity design (dedicated or shared exit, Default
+  Outbound NAT, Private-TGW advertisement, several exits).
 * **Rules** (reference pack 2026.12.4, `vcf.vcfa_migration`): 14 Cloud Director health rules (`VCD-*`: cells,
   vCenter and host state, datastore free space, storage policy limits, disabled or unrealised objects, leases,
   certificates, edge cluster load, IP Space usage, VMs not found in vCenter) and 17 migration checks (`VCFA-*`:
