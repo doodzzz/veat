@@ -29,6 +29,7 @@ const CloudOrg = lazy(() => import("./pages/CloudDirector").then((m) => ({ defau
 const VcfOperations = lazy(() => import("./pages/VcfOperations"));
 const Gpus = lazy(() => import("./pages/Gpus"));
 const Report = lazy(() => import("./pages/Report"));
+const AsBuilt = lazy(() => import("./pages/AsBuilt"));
 const ProjectSettings = lazy(() => import("./pages/ProjectSettings"));
 const System = lazy(() => import("./pages/System"));
 const Cores = lazy(() => import("./pages/Cores"));
@@ -77,7 +78,7 @@ export function App() {
             <Route path="sources" element={<Sources />} />
             <Route path="topology" element={<Topology />} />
             <Route path="clusters/:sourceId/:cluster" element={<ClusterDetail />} />
-            <Route path="inventory" element={<Navigate to="vms" replace />} />
+            <Route path="inventory" element={<Inventory />} />
             <Route path="inventory/:entity" element={<Inventory />} />
             <Route path="capacity" element={<Capacity />} />
             <Route path="compatibility" element={<Compatibility />} />
@@ -96,6 +97,7 @@ export function App() {
             <Route path="roles" element={<ClusterRoles />} />
             <Route path="sizing" element={<Sizing />} />
             <Route path="report" element={<Report />} />
+            <Route path="as-built" element={<AsBuilt />} />
             <Route path="settings" element={<ProjectSettings />} />
           </Route>
         </Route>

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { NavLink, useParams, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api";
 import type { ColumnDef, Row } from "../api";
@@ -6,6 +7,7 @@ import { DataGrid, RowFields, renderCell } from "../components/DataGrid";
 import { NeedsData } from "../components/Layout";
 import { ErrorBox, Loading, PageHead } from "../components/ui";
 import { useEntities, usePid } from "../hooks";
+import { SOURCES, sourceOf } from "../sources";
 
 const FACETS: Record<string, string[]> = {
   vms: ["powerstate", "os_family", "cluster", "hw_version", "tools_status", "guest_status_vcf", "vmw_component"],
@@ -72,14 +74,40 @@ function ObjectDetail({ pid, entity, row, columns }: { pid: string; entity: stri
   );
 }
 
+// What each data source's grids hold, under the page title.
+const SOURCE_SUB: Record<string, string> = {
+  vcenter: "Every object from the vCenter exports' sheets, enriched with the derived analysis columns; Configuration holds the "
+    + "cluster, switch, host, vSAN and vCenter settings VEAT Collector 1.11 reads. Use Columns to show more fields.",
+  vcd: "The Cloud Director exports: provider resources, tenants, networking and workloads.",
+  vcfops: "The VCF Operations exports: the fleet, its instances and domains, certificates, passwords and monitoring.",
+  sddcm: "The SDDC Manager exports: the VCF instance, its domains, clusters, hosts, networks and lifecycle.",
+  nsx: "The NSX Manager exports: management cluster, fabric, edges, routing, networking, security and operations.",
+  vcfa: "The VCF Automation exports: provider resources, regions, organizations and networking.",
+  avi: "The Avi Load Balancer exports: controller cluster, clouds, Service Engines, virtual services and pools.",
+  recovery: "The VCF Protection and Recovery exports: site pairs, protection groups, recovery plans and replications.",
+  logs: "The VCF Operations for logs exports: cluster, integrations, forwarders and content packs.",
+};
+
 function InventoryBody() {
   const pid = usePid();
-  const { entity = "vms" } = useParams();
+  const { entity } = useParams();
   const [params] = useSearchParams();
-  const { data, error, isLoading } = useEntities();
+  const { data: all, error, isLoading } = useEntities();
+  const navRef = useRef<HTMLElement>(null);
+  // keep the selected grid visible in a long list (the vCenter grids with Configuration)
+  useEffect(() => {
+    const nav = navRef.current;
+    const el = nav?.querySelector<HTMLElement>("a.active");
+    if (nav && el && (el.offsetTop < nav.scrollTop || el.offsetTop + el.offsetHeight > nav.scrollTop + nav.clientHeight)) {
+      nav.scrollTop = el.offsetTop - nav.clientHeight / 2;
+    }
+  }, [entity, all]);
   if (isLoading) return <Loading />;
-  if (error || !data) return <div className="page"><ErrorBox error={error} /></div>;
-  const current = data.find((e) => e.key === entity) ?? data[0];
+  if (error || !all) return <div className="page"><ErrorBox error={error} /></div>;
+  if (!all.length) return <div className="page"><ErrorBox error={new Error("No inventory in this project.")} /></div>;
+  const first = all.find((e) => e.source === "vcenter") ?? all[0];
+  const current = all.find((e) => e.key === entity) ?? all.find((e) => e.key === SOURCES.find((s) => s.kind === sourceOf(entity))?.first) ?? first;
+  const data = all.filter((e) => e.source === current.source);
   const groups = [...new Set(data.map((e) => e.group))];
   const preset: Record<string, unknown[]> = {};
   for (const key of ["cluster", "host", "powerstate"]) {
@@ -89,9 +117,11 @@ function InventoryBody() {
   const facets = [...new Set([...(FACETS[current.key] ?? []), ...Object.keys(preset)])];
   return (
     <div className="page">
-      <PageHead title="Inventory" sub="Every object from the imported export's tabs, enriched with the derived analysis columns. Use Columns to show more fields." />
+      <PageHead title={`Inventory · ${SOURCES.find((x) => x.kind === current.source)?.label ?? current.source_label}`}
+        sub={SOURCE_SUB[current.source] ?? "Every object from the imported exports."} />
       <div style={{ display: "grid", gridTemplateColumns: "190px minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
-        <nav aria-label="Inventory types" className="card" style={{ padding: "8px 6px", position: "sticky", top: 0 }}>
+        <nav aria-label="Inventory types" className="card" ref={navRef}
+          style={{ padding: "8px 6px", position: "sticky", top: 0, maxHeight: "calc(100vh - 96px)", overflowY: "auto" }}>
           {groups.map((g) => (
             <div key={g}>
               <h3 style={{ padding: "8px 10px 4px" }}>{g}</h3>

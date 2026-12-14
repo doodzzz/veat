@@ -413,6 +413,142 @@ class Book:
         self.wb.close()
 
 
+def config_rows(b: Book, clusters: list[dict], hosts: list[dict], dvs: dict, tail: dict, vcenter: str, r: random.Random) -> None:
+    """The vCenter configuration sheets VEAT Collector 1.11 writes (vClusterConfig ... vDNS), for the as-built report:
+    HA/DRS/EVC per cluster, a few rules and groups, vLCM images (one cluster not compliant), switch NIOC, host NTP/DNS/
+    syslog/SSH/lockdown/certificates (a host with SSH on, one without syslog, one whose certificate expires soon), VMkernel
+    services, LLDP neighbours, vSAN on the management cluster, storage policies, the appliance, roles, permissions and
+    DNS lookups (one host whose reverse lookup does not match)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+    from veat.rvtools.schema import CONFIG_TABS  # noqa: PLC0415
+    for t in CONFIG_TABS:
+        b.sheet(t.sheet, [c.label for c in t.columns])
+    live = [c for c in clusters if not c.get("standalone")]
+    for c in live:
+        name = c["cname"]
+        vsan = bool(c.get("vsan"))
+        ha = c.get("ha", True)
+        b.add("vClusterConfig", {
+            "Cluster": name, "Datacenter": c["dc"], "Hosts": len(c["host_objs"]), "HA enabled": ha, "Host monitoring": "enabled" if ha else "",
+            "Admission control": ha and c.get("admission", True), "Admission control policy": "Cluster resource percentage" if ha else "",
+            "Failover CPU %": 25 if ha else "", "Failover memory %": 25 if ha else "", "Host failures tolerated": 1 if ha else "",
+            "Percentages computed": True, "VM restart priority": "medium", "Host isolation response": "powerOff" if vsan else "none",
+            "VM component protection": "enabled" if ha else "disabled", "APD response": "restartConservative", "PDL response": "restartAggressive",
+            "VM monitoring": "vmMonitoringDisabled", "Heartbeat datastore policy": "allFeasibleDsWithUserPreference",
+            "Proactive HA": c["vendor"].startswith("Dell"), "Proactive HA behavior": "Automated" if c["vendor"].startswith("Dell") else "",
+            "DRS enabled": c.get("drs_enabled", True), "DRS automation": c.get("drs", "fullyAutomated"), "DRS migration threshold": 3,
+            "VM automation overrides": True, "Scalable shares": "scaleCpuAndMemoryShares" if c["name"].startswith("RUH-PROD") else "disabled",
+            "Predictive DRS": False, "DPM enabled": False, "DPM automation": "manual", "EVC mode": c.get("evc", ""), "vSAN enabled": vsan,
+            "Rules": 2 if c["name"].startswith("RUH-PROD-01") else 0, "VM/host groups": 2 if c["name"].startswith("RUH-PROD-01") else 0,
+            "HA VM overrides": 0, "DRS VM overrides": 0, "Image managed (vLCM)": c["name"].startswith(("RUH-MGMT", "RUH-PROD")),
+            "VI SDK UUID": tail["VI SDK UUID"], **tail})
+        if c["name"].startswith("RUH-PROD-01"):
+            hs = [h["name"] for h in c["host_objs"]]
+            b.add("vClusterRule", {"Cluster": name, "Rule": "separate-domain-controllers", "Type": "Separate VMs", "Members": "ruh-dc01, ruh-dc02",
+                                   "Enabled": True, "Mandatory": False, "User created": True, "VI SDK UUID": tail["VI SDK UUID"], **tail})
+            b.add("vClusterRule", {"Cluster": name, "Rule": "sql-on-rack-a", "Type": "Virtual machines to hosts", "Members": "sql-vms should run on rack-a-hosts",
+                                   "Enabled": True, "Mandatory": False, "User created": True, "VI SDK UUID": tail["VI SDK UUID"], **tail})
+            b.add("vClusterGroup", {"Cluster": name, "Group": "rack-a-hosts", "Type": "Host group", "Members count": len(hs) // 2,
+                                    "Members": ", ".join(hs[: len(hs) // 2]), "VI SDK UUID": tail["VI SDK UUID"], **tail})
+            b.add("vClusterGroup", {"Cluster": name, "Group": "sql-vms", "Type": "VM group", "Members count": 4, "Members": "ruh-sql01, ruh-sql02, ruh-sql03, ruh-sql04",
+                                    "VI SDK UUID": tail["VI SDK UUID"], **tail})
+        if c["name"].startswith(("RUH-MGMT", "RUH-PROD")):
+            ver, build = c["esx"]
+            b.add("vClusterImage", {"Cluster": name, "ESX base image": f"{ver}.0.{build}", "Vendor add-on": f"{c['vendor'].split()[0].upper()[:4]}-ESXi {ver}-A01",
+                                    "Components": "", "Firmware and drivers": "", "Solutions": "com.vmware.vsphere-ha, com.vmware.nsx" if vsan or "PROD" in c["name"] else "com.vmware.vsphere-ha",
+                                    "Compliance": "NON_COMPLIANT" if c["name"].startswith("RUH-PROD-02") else "COMPLIANT", "Compliance checked": "2026-10-04T22:00:00Z",
+                                    "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for sw, d in dvs.items():
+        b.add("vDSConfig", {"Switch": sw, "Datacenter": d["dc"], "Version": "8.0.3" if "RUH" in sw else "7.0.3", "MTU": 1500 if sw == "DSwitch-RUH-VDI" else 9000,
+                            "Uplinks": "uplink1, uplink2", "Hosts": len(d["hosts"]), "Network I/O control": True, "NIOC version": "version3",
+                            "Multicast filtering": "legacyFiltering", "Discovery protocol": "lldp both" if "RUH" in sw else "cdp listen", "LACP API": "multipleLag",
+                            "LACP groups": "lag1 (2 uplinks, active, srcDestIpTcpUdpPortVlan)" if sw == "DSwitch-RUH-DB" else "",
+                            "VLAN and MTU health check": sw != "DSwitch-JED", "Teaming health check": False, "Network offloading": "", "Contact": "",
+                            "VI SDK UUID": tail["VI SDK UUID"], **tail})
+        for k, lvl, sh in (("management", "normal", 50), ("vmotion", "normal", 50), ("vsan", "high", 100), ("virtualMachine", "high", 100), ("nfs", "normal", 50)):
+            b.add("vDSTraffic", {"Switch": sw, "Traffic type": k, "Shares level": lvl, "Shares": sh, "Reservation (Mbit/s)": 0, "Limit (Mbit/s)": "",
+                                 "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for i, h in enumerate(hosts):
+        c = h["c"]
+        site = "ruh" if "Riyadh" in h["dc"] else "jed"
+        cl = h["cluster"] or ""
+        ssh = cl.startswith("JED-DMZ-01") and i % 2 == 0
+        cert_days = 12 if cl.startswith("RUH-VDI-01") and h is c["host_objs"][0] else 300 + (i * 23) % 400
+        b.add("vHostConfig", {
+            "Host": h["name"], "Cluster": cl, "Version": f"VMware ESXi {h['ver']} build-{h['build']}",
+            "NTP servers": "ntp1.corp.example" if cl.startswith("JED-DMZ-01") else "ntp1.corp.example, ntp2.corp.example",
+            "NTP service": "running (on)" if h.get("ntpd", True) else "stopped (off)", "PTP service": "stopped (off)", "Time zone": "UTC",
+            "DNS servers": "10.20.0.53, 10.20.0.54" if site == "ruh" else "10.40.0.53", "Search domains": "corp.example", "Domain": "corp.example",
+            "Host name": h["name"].split(".")[0], "DNS from DHCP": bool(c.get("dhcp")),
+            "Syslog servers": "" if cl.startswith("JED-EDGE-01") else "udp://ops-logs01.corp.example:514", "Log directory": "[] /scratch/log",
+            "Scratch configured": "", "Scratch current": "/scratch", "SSH": "running (on)" if ssh else "stopped (off)", "ESXi Shell": "stopped (off)",
+            "SNMP": "stopped (off)", "Shell idle timeout (s)": "900", "Shell timeout (s)": "3600", "DCUI timeout (s)": "600", "Suppress shell warning": "0",
+            "Lockdown mode": "lockdownNormal" if cl.startswith("RUH-MGMT") else "lockdownDisabled", "Account lock failures": "5", "Account unlock time (s)": "900",
+            "Password quality": "retry=3 min=disabled,disabled,disabled,7,7", "Managed object browser": "false", "Block guest BPDU": "1",
+            "Page sharing salting": "2", "Power policy": "static" if cl.startswith("RUH-DB") else "dynamic", "TPM supported": h["ver"] >= "8",
+            "TPM version": "2.0" if h["ver"] >= "8" else "", "Encryption state": "safe" if h["ver"] >= "7" else "",
+            "Subject": f"CN={h['name']}", "Issuer": "CN=CA, DC=vsphere, DC=local", "Valid from": NOW - timedelta(days=700),
+            "Valid to": NOW + timedelta(days=cert_days), "Days to expiry": cert_days, "Expiry state": "Expiring" if cert_days <= 30 else "Valid",
+            "Certificate status": "good", "vSAN fault domain": "", "VI SDK UUID": tail["VI SDK UUID"], **tail})
+        std = c["net"] == "std"
+        services = [("vmk0", "Management Network" if std else "dvpg-mgmt", "defaultTcpipStack", "Management", 1500)]
+        if not c.get("standalone"):
+            services.append(("vmk1", "vMotion" if std else "dvpg-vmotion", "vmotion", "vMotion", 9000 if not std else 1500))
+        if c.get("vsan"):
+            services.append(("vmk2", "dvpg-vsan", "defaultTcpipStack", "vSAN", 9000))
+        for dev, pg, stack, svc, mtu in services:
+            b.add("vVmkService", {"Host": h["name"], "Cluster": cl, "Device": dev, "Port group": pg, "TCP/IP stack": stack, "Services": svc, "MTU": mtu,
+                                  "VI SDK UUID": tail["VI SDK UUID"], **tail})
+        for n in range(c["nic"][2]):
+            b.add("vNicNeighbor", {"Host": h["name"], "Cluster": cl, "Physical NIC": f"vmnic{n}", "Protocol": "LLDP",
+                                   "Switch": f"{site}-tor-{'a' if n % 2 == 0 else 'b'}.corp.example", "Switch port": f"Ethernet1/{i % 48 + 1}",
+                                   "Port description": f"{h['name'].split('.')[0]} vmnic{n}", "Switch address": f"10.{20 if site == 'ruh' else 40}.0.{2 + n % 2}",
+                                   "Platform": "Cisco Nexus 93180YC-FX", "VLAN": 10, "MTU": 9216, "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for c in live:
+        if c.get("vsan"):
+            b.add("vSanCluster", {"Cluster": c["cname"], "Architecture": "ESA", "Deduplication": False, "Compression": True, "Data-at-rest encryption": False,
+                                  "Key provider": "", "Data-in-transit encryption": False, "Auto-claim disks": False, "File service": False, "iSCSI target": False,
+                                  "Guest TRIM/UNMAP": True, "Stretched or two-node": False, "Witness host": "", "Preferred fault domain": "", "Fault domains": "",
+                                  "Health": "green", "Health issues": "", "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for pol, rules, dflt in (("vSAN Default Storage Policy", "VSAN: VSAN.hostFailuresToTolerate=1; VSAN.replicaPreference=RAID-5/6 (Erasure Coding) - Capacity", True),
+                             ("ruh-gold", "VSAN: VSAN.hostFailuresToTolerate=1; VSAN.replicaPreference=RAID-1 (Mirroring) - Performance", False),
+                             ("VM Encryption Policy", "IOFILTERS: vmwarevmcrypt@encryption.AllowCleartextFilters=False", False),
+                             ("Management Storage Policy - Regular", "VSAN: VSAN.hostFailuresToTolerate=1", False)):
+        b.add("vStoragePolicy", {"Policy": pol, "Category": "REQUIREMENT", "Rules": rules, "Default": dflt, "System created": "VsanDefaultProfile" if dflt else "",
+                                 "Description": "", "ID": str(uuid.UUID(int=r.getrandbits(128))), "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    b.add("vCenterConfig", {"Version": "9.0.1.0", "Build": "24957454", "Appliance type": "vCenter Server with an embedded Platform Services Controller",
+                            "Host name": vcenter, "DNS servers": "10.20.0.53, 10.20.0.54", "DNS mode": "is_static", "Search domains": "corp.example",
+                            "NTP servers": "ntp1.corp.example, ntp2.corp.example", "Time synchronization": "NTP", "Time zone": "UTC",
+                            "Syslog forwarding": "ops-logs01.corp.example:514 UDP", "Backup location": "sftp://backup01.corp.example/vcenter",
+                            "Backup schedule": "MONDAY, THURSDAY 23:00", "Backups kept": 7, "Backup schedule enabled": True, "Health": "green", "SSH enabled": False,
+                            "FIPS mode": False, "Topology nodes": 1, "Subject": f"CN={vcenter}", "Issuer": "CN=CA, DC=vsphere, DC=local",
+                            "Valid from": NOW - timedelta(days=400), "Valid to": NOW + timedelta(days=330), "Days to expiry": 330, "Expiry state": "Valid",
+                            "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    b.add("vCenterNode", {"Node": vcenter, "Type": "VCSA_EMBEDDED", "Domain": "vsphere.local", "Replication partners": "", "Client affinity": "",
+                          "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for role, name, rid, system, n in (("Administrator", "Admin", -1, True, 640), ("Read-only", "ReadOnly", -2, True, 3), ("No access", "NoAccess", -5, True, 0),
+                                       ("VCF Operations", "vcf-ops-read", 1001, False, 42), ("Backup operator", "backup-ops", 1002, False, 58)):
+        b.add("vRole", {"Role": role, "Name": name, "Role ID": rid, "System role": system, "Privileges": n, "Summary": "", "Privileges (first 40)": "",
+                        "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for obj, typ, who, grp, role in (("Datacenters", "Folder", "VSPHERE.LOCAL\\Administrators", True, "Administrator"),
+                                     ("Datacenters", "Folder", "CORP\\vcf-admins", True, "Administrator"),
+                                     ("Datacenters", "Folder", "CORP\\svc-veat", False, "Read-only"),
+                                     ("DC-Riyadh", "Datacenter", "CORP\\backup-svc", False, "Backup operator"),
+                                     ("Datacenters", "Folder", "VSPHERE.LOCAL\\svc-vcf-ops", False, "VCF Operations")):
+        b.add("vPermission", {"Object": obj, "Object type": typ, "Principal": who, "Group": grp, "Role": role, "Propagate": True,
+                              "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    b.add("vDNS", {"Name": vcenter, "Kind": "vCenter", "Address": "10.20.10.20", "Forward lookup": "10.20.10.20", "Forward matches": True,
+                   "Reverse lookup": vcenter, "Reverse matches": True, "VI SDK UUID": tail["VI SDK UUID"], **tail})
+    for i, h in enumerate(hosts):
+        site_net = 20 if "Riyadh" in h["dc"] else 40
+        ip = f"10.{site_net}.10.{i + 11}"
+        bad = (h["cluster"] or "").startswith("JED-EDGE-01") and i % 3 == 0
+        b.add("vDNS", {"Name": h["name"], "Kind": "ESX host", "Address": ip, "Forward lookup": ip, "Forward matches": True,
+                       "Reverse lookup": "" if bad else h["name"], "Reverse matches": not bad, "VI SDK UUID": tail["VI SDK UUID"], **tail})
+
+
 def wchoice(rng, items):
     return rng.choices(items, weights=[i[-2] for i in items], k=1)[0]
 
@@ -553,7 +689,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
                       "Fullname": f"VMware vCenter Server {vc_ver} build-{vc_build}", "Product name": "VMware VirtualCenter Server",
                       "Product version": vc_ver[:3], "Product line": "vpx", "Vendor": "VMware, Inc.", **tail})
     if collector:
-        b.add("vMetaData", {"VEAT-Collector major version": "1.6", "VEAT-Collector version": "1.6.0",
+        b.add("vMetaData", {"VEAT-Collector major version": "1.11", "VEAT-Collector version": "1.11.0",
                             "xlsx creation datetime": NOW, "Server": vcenter})
     else:
         b.add("vMetaData", {"RVTools major version": "4.7", "RVTools version": "4.7.1.4", "xlsx version": "2.0",
@@ -1167,6 +1303,7 @@ def build(path: str, n_vms: int, seed: int, vcenter: str, prefix: str = "", coll
         names = {c["name"]: c["cname"] for c in CLUSTERS if not c.get("standalone")}
         for sheet, row in wcp_rows(names, vpc):
             b.add(sheet, {**row, **tail})
+        config_rows(b, CLUSTERS, hosts, dvs, tail, vcenter, random.Random(seed * 104_729 + 7))
     b.close()
     stats.update(hosts=len(hosts), clusters=sum(1 for c in CLUSTERS if not c.get("standalone")), datastores=len(datastores))
     if vcd:
@@ -2121,7 +2258,26 @@ def vcfops_book(path: str, *, seed: int, vcenter: str, hosts: list[dict]) -> dic
             ob.add("vcfopsHealth", name=p["appliance_fqdn"], kind="Password", instance=p["instance"], message=msg)
     ob.add("vcfopsHealth", name="jed-vcf01", kind="Password policy", instance="", message="non-compliant with policy Fleet default")
     ob.add("vcfopsHealth", name="jed-vcsa-m01.corp.example", kind="Password policy", instance="", message="vCenter: non-compliant")
-    ob.add("vcfopsMetaData", version="9.1.1.0", collector_version="1.10.1", created=at, time_zone="Asia/Riyadh", anonymized=False,
+    # VEAT Collector 1.11: collectors and cloud proxies, management packs, licenses, auth sources, outbound plugins, policies
+    for name, host, state, local, groups in (("vRealize Operations Manager Collector-ruh-vcfops01", "ruh-vcfops01.corp.example", "UP", True, "Default collector group"),
+                                             ("ruh-cp01", "ruh-cp01.corp.example", "UP", False, "ruh-proxies"),
+                                             ("jed-cp01", "jed-cp01.corp.example", "DOWN", False, "jed-proxies")):
+        ob.add("vcfopsCollector", collector=name, host=host, state=state, version="9.1.1.0", local_analytics_node=local,
+               last_heartbeat=at - timedelta(minutes=2 if state == "UP" else 2900), collector_groups=groups, id=str(uuid.uuid5(uuid.NAMESPACE_DNS, name)))
+    for name, ver, kinds in (("VMware vSphere", "9.1.1.0", "VMWARE"), ("VMware NSX", "9.1.1.0", "NSXTAdapter"), ("VMware vSAN", "9.1.1.0", "VirtualAndPhysicalSANAdapter"),
+                             ("VMware Cloud Foundation", "9.1.1.0", "VcfAdapter"), ("VCF Operations for logs", "9.1.1.0", "LogInsightAdapter"),
+                             ("Service Discovery", "9.1.0.0", "ServiceDiscoveryAdapter")):
+        ob.add("vcfopsSolution", solution=name, version=ver, vendor="Broadcom", adapter_kinds=kinds, description="", id=kinds)
+    ob.add("vcfopsLicense", license_key="*****-*****-*****-*****-4KQ2M", edition="VMware Cloud Foundation", capacity="512 cores", usage="384 cores",
+           expiry=at + timedelta(days=340), solution="VCF Operations")
+    ob.add("vcfopsAuthSource", source="corp.example", type="ACTIVE_DIRECTORY", host="dc01.corp.example", base_dn="DC=corp,DC=example", id=str(uuid.uuid5(uuid.NAMESPACE_DNS, "auth")))
+    ob.add("vcfopsAuthSource", source="VCF Identity Broker", type="VIDB", host="ruh-vidb.corp.example", base_dn="", id=str(uuid.uuid5(uuid.NAMESPACE_DNS, "vidb")))
+    ob.add("vcfopsOutbound", plugin="SMTP alerts", type="StandardEmailPlugin", enabled=True, settings="host=smtp.corp.example; port=25; sender=vcf-ops@corp.example")
+    ob.add("vcfopsOutbound", plugin="SIEM syslog", type="LogInsightPlugin", enabled=True, settings="host=siem01.corp.example; port=514")
+    ob.add("vcfopsOutbound", plugin="Service desk webhook", type="WebhookPlugin", enabled=False, settings="url=https://itsm.corp.example/api/events")
+    ob.add("vcfopsPolicy", policy="vSphere Solution's Default Policy", default=True, description="Default policy", last_modified=at - timedelta(days=120), id="pol-default")
+    ob.add("vcfopsPolicy", policy="Production clusters", default=False, description="Tighter thresholds for RUH-PROD", last_modified=at - timedelta(days=30), id="pol-prod")
+    ob.add("vcfopsMetaData", version="9.1.1.0", collector_version="1.11.0", created=at, time_zone="Asia/Riyadh", anonymized=False,
            cert_warn_days=CERT_WARN, password_warn_days=PW_WARN)
     ob.close()
     return {"instances": len(instances), "domains": len(domains), "components": len(comps) + len(apps), "hosts": len(esx_rows),

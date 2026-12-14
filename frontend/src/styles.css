@@ -454,6 +454,47 @@ a:hover {
   border: 1px solid var(--line-2);
 }
 
+.nav .item-row {
+  position: relative;
+}
+
+.nav .item-row a.item {
+  padding-right: 40px;
+}
+
+.nav .item-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--nav-muted);
+  cursor: pointer;
+}
+
+.nav .item-toggle:hover {
+  background: var(--nav-2);
+  color: var(--nav-active-ink);
+}
+
+.nav a.item.open {
+  color: var(--nav-active-ink);
+  font-weight: 600;
+}
+
+.nav a.item.sub {
+  min-height: 28px;
+  padding: 4px 12px 4px 46px;
+  font-size: 13px;
+}
+
 .nav a.item .count.bad {
   background: var(--crit);
   border-color: var(--crit);
@@ -2241,3 +2282,37 @@ button.link {
 .tg-legend i.k-host { background: var(--line-2); }
 table.t td.w-sm { max-width: 220px; min-width: 140px; }
 table.t td.w-lg { min-width: 340px; }
+
+/* As-built outline */
+.ab-outline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  columns: 2 360px;
+  column-gap: 28px;
+}
+
+.ab-outline > li {
+  break-inside: avoid;
+  margin-bottom: 8px;
+}
+
+.ab-outline summary {
+  cursor: pointer;
+}
+
+.ab-outline ol {
+  margin: 4px 0 0 18px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.ab-outline ol li {
+  padding: 1px 0;
+}
+
+.ab-gap {
+  color: var(--warn-ink, var(--warn));
+  font-weight: 500;
+}

@@ -62,9 +62,12 @@ class Tab:
     required: bool = False
     # Written only by VEAT Collector (Supervisors, VPCs, GPUs): an RVTools export never has it, so its absence is normal.
     collector_only: bool = False
-    # "vcenter" (RVTools / VEAT Collector vCenter workbook), "vcd" (VEAT Collector Cloud Director workbook, 1.8+)
-    # or "vcfops" (VEAT Collector VCF Operations workbook, 1.10+).
+    # "vcenter" (RVTools / VEAT Collector vCenter workbook), "vcd" (VEAT Collector Cloud Director workbook, 1.8+),
+    # "vcfops" (VEAT Collector VCF Operations workbook, 1.10+) or one of the as-built sources of VEAT Collector 1.11+
+    # ("nsx", "sddcm", "vcfa", "avi", "recovery", "logs").
     kind: str = "vcenter"
+    # A sheet newer collectors add to a workbook older ones wrote without it: not reported as missing.
+    optional: bool = False
 
     @property
     def ddl(self) -> str:
@@ -1850,13 +1853,106 @@ password_warn_days; i; Password warning (days)
 """),
 )
 
-TABS = TABS + VCD_TABS + VCFOPS_TABS
+# ---------------------------------------------------------------------------------------------------------------
+# VEAT Collector 1.11+: the as-built sheets, generated from the collector's own layout
+# (`veat-collector layout --all`, kept in data/collector-layout.json): six more workbooks (NSX Manager, SDDC Manager,
+# VCF Automation, Avi Load Balancer, VCF Protection and Recovery, VCF Operations for logs), the vCenter configuration
+# sheets (vClusterConfig ... vDNS) and six more VCF Operations sheets. Column names are the headers in snake case;
+# each workbook's last column (the server it comes from) is ``server``.
+
+import json as _json  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+COLLECTOR_LAYOUT = _json.loads((_Path(__file__).resolve().parent.parent / "data" / "collector-layout.json").read_text())
+# kind -> (table prefix, sheet name prefix)
+ASBUILT_KINDS = {"nsx": ("nx_", "nsx"), "sddcm": ("sm_", "sddcm"), "vcfa": ("fa_", "vcfa"), "avi": ("av_", "avi"),
+                 "recovery": ("dr_", "dr"), "logs": ("lg_", "logs")}
+_LAYOUT_TYPES = {"str": "s", "int": "i", "float": "f", "bool": "b", "date": "t"}
+
+
+# Product words kept whole: 'vSAN enabled' -> 'vsan_enabled', not 'v_san_enabled'.
+_WORDS = (("(s)", "s"), ("vCenters", "vcenters"), ("vCenter", "vcenter"), ("vSphere", "vsphere"), ("vSAN", "vsan"), ("vMotion", "vmotion"), ("vLCM", "vlcm"),
+          ("vCPUs", "vcpus"), ("vCPU", "vcpu"), ("vDS", "vds"), ("iSCSI", "iscsi"), ("iBGP", "ibgp"), ("eBGP", "ebgp"),
+          ("uRPF", "urpf"), ("MiB", "mib"), ("GiB", "gib"), ("TiB", "tib"), ("I/O", "io"))
+
+
+def snake(header: str) -> str:
+    """'Failover CPU %' -> 'failover_cpu_pct', 'TPM supported' -> 'tpm_supported', 'vSAN enabled' -> 'vsan_enabled'."""
+    s = header
+    for word, repl in _WORDS:
+        s = s.replace(word, f" {repl} " if word != "(s)" else repl)
+    s = s.replace("%", " pct ").replace("#", " num ").replace("/", " ").replace("(", " ").replace(")", " ")
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s).lower()
+    s = re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+    return s or "col"
+
+
+def _sheet_snake(sheet: str, prefix: str) -> str:
+    rest = sheet[len(prefix):] if sheet.startswith(prefix) else sheet
+    if rest == "MetaData":
+        return "meta"
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", rest).lower().replace("-", "_")
+
+
+# Table names of the vCenter configuration sheets.
+_CONFIG_TABLE = {"vClusterConfig": "cfg_cluster", "vDSConfig": "cfg_vds", "vDSTraffic": "cfg_vds_traffic", "vHostConfig": "cfg_host",
+                 "vSanCluster": "cfg_vsan", "vCenterConfig": "cfg_vcenter", "vCenterNode": "cfg_vcenter_node"}
+
+
+def _layout_tab(sheet: dict, kind: str, table: str, tail: str, *, required: bool = False, optional: bool = False,
+                fixed: dict[str, str] | None = None) -> Tab:
+    cols, seen = [], {tail}
+    n = len(sheet["columns"])
+    for i, c in enumerate(sheet["columns"]):
+        label = c["name"]
+        name = (fixed or {}).get(label) or (tail if i == n - 1 else snake(label))
+        if name == tail and i < n - 1:   # a 'Server' column of its own (compute managers, CAs): the tail keeps the name
+            name = f"{tail}_address"
+        base, k = name, 2
+        while name in seen and i < n - 1:
+            name, k = f"{base}_{k}", k + 1
+        seen.add(name)
+        cols.append(Column(name, _LAYOUT_TYPES.get(c["type"], "s"), (norm(label),), label))
+    return Tab(sheet["sheet"], table, tuple(cols), required, True, kind, optional)
+
+
+def _asbuilt_tabs() -> tuple[Tab, ...]:
+    out = []
+    for kind, (tprefix, sprefix) in ASBUILT_KINDS.items():
+        for i, sh in enumerate(COLLECTOR_LAYOUT["sources"].get(kind, [])):
+            out.append(_layout_tab(sh, kind, tprefix + _sheet_snake(sh["sheet"], sprefix), "server", required=i == 0))
+    return tuple(out)
+
+
+ASBUILT_TABS = _asbuilt_tabs()
+_KNOWN_SHEETS = {t.sheet for t in TABS + VCD_TABS + VCFOPS_TABS}
+# The vCenter configuration sheets (VEAT Collector 1.11+, before vHealth); their tables are named cfg_*.
+CONFIG_TABS: tuple[Tab, ...] = tuple(
+    _layout_tab(sh, "vcenter", _CONFIG_TABLE.get(sh["sheet"]) or "cfg_" + _sheet_snake(sh["sheet"], "v"), "vcenter", optional=True,
+                fixed={"VI SDK UUID": "vcenter_uuid", "VI SDK Server": "vcenter"})
+    for sh in COLLECTOR_LAYOUT["sources"]["vcenter"] if sh["sheet"] not in _KNOWN_SHEETS and sh["sheet"] not in ("vHealth", "vMetaData", "vFileInfo"))
+# VCF Operations sheets added in VEAT Collector 1.11 (collectors, solutions, licenses, ...).
+VCFOPS_TABS = VCFOPS_TABS + tuple(
+    _layout_tab(sh, "vcfops", "vo_" + _sheet_snake(sh["sheet"], "vcfops"), "ops_server", optional=True)
+    for sh in COLLECTOR_LAYOUT["sources"]["vcfops"] if sh["sheet"] not in _KNOWN_SHEETS)
+_VCFOPS_ORDER = {sh["sheet"]: i for i, sh in enumerate(COLLECTOR_LAYOUT["sources"]["vcfops"])}
+VCFOPS_TABS = tuple(sorted(VCFOPS_TABS, key=lambda t: _VCFOPS_ORDER.get(t.sheet, len(_VCFOPS_ORDER))))  # the collector's sheet order
+
+TABS = TABS + CONFIG_TABS + VCD_TABS + VCFOPS_TABS + ASBUILT_TABS
 # The Cloud Director tables (VEAT Collector 1.8+).
 VCD_TABLES = tuple(t.table for t in VCD_TABS)
 # The VCF Operations tables (VEAT Collector 1.10+).
 VCFOPS_TABLES = tuple(t.table for t in VCFOPS_TABS)
+# The as-built tables (VEAT Collector 1.11+), and the vCenter configuration tables.
+ASBUILT_TABLES = tuple(t.table for t in ASBUILT_TABS)
+CONFIG_TABLES = tuple(t.table for t in CONFIG_TABS)
 # What each source kind is called, for messages.
-KIND_LABEL = {"vcenter": "vCenter", "vcd": "Cloud Director", "vcfops": "VCF Operations"}
+KIND_LABEL = {"vcenter": "vCenter", "vcd": "Cloud Director", "vcfops": "VCF Operations", "nsx": "NSX Manager",
+              "sddcm": "SDDC Manager", "vcfa": "VCF Automation", "avi": "Avi Load Balancer",
+              "recovery": "VCF Protection and Recovery", "logs": "VCF Operations for logs"}
+# The site (first) and metadata table of each as-built kind, and the metadata column with the product version.
+ASBUILT_SITE = {k: (next(t.table for t in ASBUILT_TABS if t.kind == k), next(t.table for t in ASBUILT_TABS if t.kind == k and t.sheet.endswith("MetaData")))
+                for k in ASBUILT_KINDS}
 
 # The Supervisor/VPC tables, for code that treats them as a group.
 WCP_TABLES = tuple(t.table for t in TABS if t.collector_only and t.table.startswith(("sv", "nsx_")))

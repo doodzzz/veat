@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import type { Project } from "../api";
 import { useProject } from "../hooks";
+import { presentSources, sourceOf } from "../sources";
 import { Icon } from "./icons";
 import { Empty, ErrorBox, Loading } from "./ui";
 
@@ -131,6 +133,43 @@ function Item({ to, icon, children, count, bad }: { to: string; icon: string; ch
   );
 }
 
+/** Inventory with one sub-menu entry per data source in the project; open while an inventory page is shown. */
+function InventoryNav({ project }: { project: Project }) {
+  const base = `/p/${project.id}`;
+  const { pathname } = useLocation();
+  const m = pathname.match(/\/inventory(?:\/([^/]+))?/);
+  const here = Boolean(m);
+  const [open, setOpen] = useState(here);
+  useEffect(() => {
+    if (here) setOpen(true);
+  }, [here]);
+  const sources = presentSources(project.stats);
+  const named = here ? sourceOf(m?.[1]) : null;
+  const current = named && !sources.some((s) => s.kind === named) ? sources[0]?.kind : named;
+  return (
+    <>
+      <div className="item-row">
+        <NavLink to={`${base}/inventory`} className={({ isActive }) => `item${isActive ? (sources.length ? " open" : " active") : ""}`}>
+          <Icon name="table" />
+          <span>Inventory</span>
+        </NavLink>
+        {sources.length > 0 && (
+          <button type="button" className="item-toggle" aria-expanded={open} aria-label={open ? "Hide the data sources" : "Show the data sources"}
+            title={open ? "Hide the data sources" : "Show the data sources"} onClick={() => setOpen(!open)}>
+            <Icon name={open ? "down" : "right"} size={12} />
+          </button>
+        )}
+      </div>
+      {open && sources.map((s) => (
+        <Link key={s.kind} to={`${base}/inventory/${s.first}`} className={`item sub${current === s.kind ? " active" : ""}`}
+          aria-current={current === s.kind ? "page" : undefined}>
+          <span>{s.label}</span>
+        </Link>
+      ))}
+    </>
+  );
+}
+
 export function AppShell() {
   return (
     <div className="shell">
@@ -170,7 +209,7 @@ export function ProjectShell() {
               <>
                 <div className="nav-section">Explore</div>
                 <Item to={`${base}/topology`} icon="topology">Topology</Item>
-                <Item to={`${base}/inventory`} icon="table">Inventory</Item>
+                <InventoryNav project={project} />
                 {Boolean(project.stats.supervisors || project.stats.vpcs) && (
                   <Item to={`${base}/supervisors`} icon="namespace">Supervisors & VPCs</Item>
                 )}
@@ -196,6 +235,7 @@ export function ProjectShell() {
                 <Item to={`${base}/roles`} icon="tag">Cluster roles</Item>
                 <Item to={`${base}/sizing`} icon="calc">Sizing</Item>
                 <Item to={`${base}/report`} icon="file">Report</Item>
+                <Item to={`${base}/as-built`} icon="library">As-built</Item>
               </>
             )}
             <div className="nav-section">Project</div>
@@ -221,7 +261,7 @@ export function NeedsData({ children }: { children: ReactNode }) {
     return (
       <div className="page">
         <Empty title="No data in this project yet">
-          <p style={{ marginBottom: 14 }}>Import an RVTools or VEAT Collector export (vCenter, Cloud Director or VCF Operations) to start the analysis.</p>
+          <p style={{ marginBottom: 14 }}>Import an RVTools or VEAT Collector export (vCenter, Cloud Director, VCF Operations or an as-built source) to start the analysis.</p>
           <Link className="btn primary" to={`/p/${project.id}/sources`}><Icon name="upload" /> Import RVTools</Link>
         </Empty>
       </div>

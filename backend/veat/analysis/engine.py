@@ -15,7 +15,7 @@ from . import settings as settings_mod
 log = logging.getLogger("veat.analysis")
 
 # Bump when derived tables or rules change shape, so stored projects are re-analysed on open.
-ENGINE_VERSION = 10
+ENGINE_VERSION = 11
 
 _FINDING_DDL = """
 CREATE OR REPLACE TABLE finding (
@@ -100,7 +100,12 @@ def project_stats(cur: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     keys = ("vcenters", "vms", "hosts", "clusters", "datastores", "high_findings", "vcf_blockers", "supervisors", "vpcs",
             "gpus", "vm_gpus", "nvme_devices", "vcd_sites", "vcd_orgs", "vcd_vms", "vcfops_sites", "vcf_instances", "vcf_domains")
     out = dict(zip(keys, row))
-    out["sources"] = out["vcenters"] + out["vcd_sites"] + out["vcfops_sites"]
+    # imported exports per source kind (vcenter, vcd, vcfops and the as-built sources of VEAT Collector 1.11+)
+    out["kinds"] = dict(cur.execute("SELECT kind, count(*) FROM source GROUP BY kind ORDER BY kind").fetchall())
+    out["sources"] = sum(out["kinds"].values())
+    out["asbuilt_sources"] = sum(n for k, n in out["kinds"].items() if k not in ("vcenter", "vcd", "vcfops"))
+    # vCenter exports with the configuration sheets (VEAT Collector 1.11+)
+    out["config_vcenters"] = cur.execute("SELECT count(DISTINCT source_id) FROM cfg_host").fetchone()[0]
     return out
 
 

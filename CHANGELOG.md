@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.13.0
+
+**As-built documents per VCF instance, the VEAT Collector 1.11 sources, and the Inventory by data source**
+
+Matches VEAT Collector 1.11.0, which adds six product workbooks (SDDC Manager, NSX Manager, VCF Automation, Avi Load
+Balancer, VCF Protection and Recovery, VCF Operations for logs), 16 configuration sheets in its vCenter exports and six
+more VCF Operations sheets.
+
+* **Import**: each of the six product workbooks is a source of its own (`VEAT-Collector_<source>_export_…xlsx`), in the
+  same project as the vCenter, Cloud Director and VCF Operations exports, or alone. The vCenter configuration sheets
+  (vClusterConfig, vClusterRule, vClusterGroup, vClusterImage, vDSConfig, vDSTraffic, vHostConfig, vVmkService,
+  vNicNeighbor, vSanCluster, vStoragePolicy, vCenterConfig, vCenterNode, vRole, vPermission, vDNS) and the VCF Operations
+  collectors, management packs, licenses, authentication sources, outbound plug-ins and policies load with them. The
+  schema of everything new is generated from the collector's own layout (`backend/veat/data/collector-layout.json`,
+  from `veat-collector layout --all --json`), so VEAT reads exactly the headers the collector writes. Older exports
+  import as before.
+* **Plan › As-built** (next to Report): one **Word document per VCF instance**, a low-level design reference. VEAT
+  groups the exports into instances and domains (an SDDC Manager export and its domains; a VCF Operations instance
+  without one; a vCenter that no domain names as a vSphere environment) and places NSX, Avi and Protection and Recovery
+  on their domain. Each document has the fleet services (VCF Operations, VCF Automation, Operations for logs), the
+  instance (SDDC Manager, domains, clusters, hosts, networks, lifecycle and certificates), a chapter per domain
+  (vCenter, clusters with HA, DRS, rules and vLCM images, ESX hosts, distributed switches, NIOC, port groups, VMkernel
+  adapters and services, LLDP/CDP neighbours, vSAN, datastores, storage policies, roles and permissions, NSX fabric,
+  edges, routing, networking, VPCs, security and operations, Avi, Protection and Recovery) and appendices of findings
+  and DNS lookups, with what was not collected called out where it is missing. The page shows each instance's domains,
+  which exports are there, the gaps and the document outline.
+* **Inventory by data source**: Inventory has one sub-menu per data source in the navigation (vCenter, Cloud Director,
+  VCF Operations, SDDC Manager, NSX, VCF Automation, Avi Load Balancer, Protection & Recovery, Operations for logs:
+  the ones the project holds), and each page lists only that source's grids, in groups (vCenter: Inventory, Storage,
+  Network, GPUs and the new Configuration group; NSX: Management, Fabric, Edges, Routing, Networking, Security,
+  Operations; and so on). The long single list is gone. Every as-built sheet has its grid.
+* **Rules**: 17 new checks. `NSX-`, `SDDCM-`, `VCFA-`, `AVI-`, `DR-` and `LOGS-HEALTH` turn each product's health sheet
+  into findings; from the configuration sheets: SSH or the ESXi Shell running, hosts without remote syslog, lockdown
+  mode off, clusters on vLCM baselines (also a VCF 9.1 readiness remediation item) or not compliant with their image,
+  vSAN health not green, forward and reverse DNS that do not match (readiness remediation), no vCenter file-based
+  backup, an expiring vCenter certificate, Network I/O Control off. 188 rules, 78 automated readiness checks.
+* **Data sources** names every source kind and links to its inventory; the overview counts the as-built sources.
+* `scripts/gen_rvtools.py --collector` writes the configuration sheets (with planted findings) and `--vcfops` the six
+  new VCF Operations sheets; `examples/` gains the six as-built demo workbooks, written by the VEAT Collector 1.11.0
+  binary against its product mocks, consistent with the demo vCenter.
+* New dependency: python-docx 1.2.0 (in the offline wheelhouse).
+* Engine 11 (projects are re-analysed when opened). 276 tests.
+
 ## 1.12.1
 
 **Matches VEAT Collector 1.10.1: VCF Operations exports built from VCF Operations' own inventory**

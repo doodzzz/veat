@@ -1,0 +1,303 @@
+"""Word rendering of an as-built Spec (python-docx): cover, table of contents, numbered chapters, key/value and data
+tables with repeated header rows, and a header and footer with page numbers."""
+
+from __future__ import annotations
+
+import io
+import re
+from datetime import datetime
+from typing import Any
+
+from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
+
+from .. import __version__
+
+NAVY = RGBColor(0x0B, 0x3D, 0x6E)
+BLUE = RGBColor(0x00, 0x5F, 0x9E)
+INK = RGBColor(0x1B, 0x1B, 0x1B)
+MUTED = RGBColor(0x5C, 0x66, 0x70)
+HEAD_FILL, LABEL_FILL, ZEBRA_FILL, GAP_FILL, LINE = "0B3D6E", "EAF0F6", "F5F7FA", "FFF4D6", "C9D2DC"
+FONT = "Calibri"
+
+
+def _shade(cell, fill: str) -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), fill)
+    tc_pr.append(shd)
+
+
+def _borders(table, color: str = LINE) -> None:
+    tbl_pr = table._tbl.tblPr
+    b = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        e = OxmlElement(f"w:{edge}")
+        e.set(qn("w:val"), "single")
+        e.set(qn("w:sz"), "4")
+        e.set(qn("w:space"), "0")
+        e.set(qn("w:color"), color)
+        b.append(e)
+    tbl_pr.append(b)
+    mar = OxmlElement("w:tblCellMar")
+    for edge, w in (("top", 30), ("bottom", 30), ("left", 70), ("right", 70)):
+        e = OxmlElement(f"w:{edge}")
+        e.set(qn("w:w"), str(w))
+        e.set(qn("w:type"), "dxa")
+        mar.append(e)
+    tbl_pr.append(mar)
+
+
+def _repeat_header(row) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    h = OxmlElement("w:tblHeader")
+    h.set(qn("w:val"), "true")
+    tr_pr.append(h)
+    cant = OxmlElement("w:cantSplit")
+    tr_pr.append(cant)
+
+
+def _field(paragraph, instr: str, placeholder: str = "") -> None:
+    """A Word field (PAGE, NUMPAGES, TOC ...) with a placeholder result shown until fields are updated."""
+    run = paragraph.add_run()
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    run._r.append(begin)
+    it = OxmlElement("w:instrText")
+    it.set(qn("xml:space"), "preserve")
+    it.text = f" {instr} "
+    run._r.append(it)
+    sep = OxmlElement("w:fldChar")
+    sep.set(qn("w:fldCharType"), "separate")
+    run._r.append(sep)
+    paragraph.add_run(placeholder)
+    end_run = paragraph.add_run()
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    end_run._r.append(end)
+
+
+def _cell(cell, text: str, *, size: float = 8, bold: bool = False, color: RGBColor | None = None) -> None:
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.space_before = Pt(0)
+    r = p.add_run(text)
+    r.font.size = Pt(size)
+    r.bold = bold
+    if color is not None:
+        r.font.color.rgb = color
+
+
+def _styles(doc) -> None:
+    st = doc.styles
+    normal = st["Normal"]
+    normal.font.name = FONT
+    normal.font.size = Pt(10)
+    normal.font.color.rgb = INK
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
+    normal.paragraph_format.space_after = Pt(6)
+    for name, size, color, before in (("Heading 1", 16, NAVY, 18), ("Heading 2", 13, BLUE, 14), ("Heading 3", 11, BLUE, 10)):
+        h = st[name]
+        h.font.name = FONT
+        h.font.size = Pt(size)
+        h.font.bold = True
+        h.font.color.rgb = color
+        h.element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
+        h.element.rPr.rFonts.set(qn("w:ascii"), FONT)
+        h.element.rPr.rFonts.set(qn("w:hAnsi"), FONT)
+        h.paragraph_format.space_before = Pt(before)
+        h.paragraph_format.space_after = Pt(6)
+        h.paragraph_format.keep_with_next = True
+    cap = st.add_style("VEAT Caption", 1)
+    cap.base_style = normal
+    cap.font.size = Pt(9)
+    cap.font.bold = True
+    cap.font.color.rgb = MUTED
+    cap.paragraph_format.space_before = Pt(8)
+    cap.paragraph_format.space_after = Pt(3)
+    cap.paragraph_format.keep_with_next = True
+    note = st.add_style("VEAT Note", 1)
+    note.base_style = normal
+    note.font.size = Pt(8)
+    note.font.italic = True
+    note.font.color.rgb = MUTED
+
+
+def _update_fields_on_open(doc) -> None:
+    settings = doc.settings.element
+    el = OxmlElement("w:updateFields")
+    el.set(qn("w:val"), "true")
+    settings.append(el)
+
+
+def _header_footer(section, title: str) -> None:
+    section.different_first_page_header_footer = True
+    hp = section.header.paragraphs[0]
+    hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    r = hp.add_run(title)
+    r.font.size = Pt(8)
+    r.font.color.rgb = MUTED
+    fp = section.footer.paragraphs[0]
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    fp.add_run(f"Generated by VEAT {__version__}  ·  Page ")
+    _field(fp, "PAGE", "1")
+    fp.add_run(" of ")
+    _field(fp, "NUMPAGES", "1")
+    for run in fp.runs:
+        run.font.size = Pt(8)
+        run.font.color.rgb = MUTED
+
+
+def _kv(doc, title: str | None, items: list[tuple[str, str]], width) -> None:
+    if title:
+        doc.add_paragraph(title, style="VEAT Caption")
+    t = doc.add_table(rows=0, cols=2)
+    t.alignment = WD_TABLE_ALIGNMENT.LEFT
+    _borders(t)
+    for k, v in items:
+        cells = t.add_row().cells
+        _cell(cells[0], k, size=8.5, bold=True)
+        _shade(cells[0], LABEL_FILL)
+        _cell(cells[1], v, size=8.5)
+    for row in t.rows:
+        row.cells[0].width = Cm(5.2)
+        row.cells[1].width = width - Cm(5.2)
+    doc.add_paragraph().paragraph_format.space_after = Pt(2)
+
+
+def _widths(columns: list[str], data: list[list[str]], width) -> list[int]:
+    """Column widths (EMU): every column gets room for its longest header word and for short values (numbers, states)
+    without wrapping; the rest of the page width goes to the columns with long values, in proportion to them."""
+    cm = Cm(1)
+    mins, wants = [], []
+    for j, label in enumerate(columns):
+        longest = max((len(r[j]) for r in data[:80]), default=0)
+        token = max((len(t) for r in data[:80] for t in re.split(r"[\s,;]+", r[j])), default=0)   # FQDNs, builds: never split
+        word = max((len(w) for w in label.split()), default=4)
+        lo = max(word * 0.19, min(token, 30) * 0.155, 0.6) + 0.32
+        mins.append(lo)
+        wants.append(max(lo, min(longest, 42) * 0.16 + 0.32))
+    page = width / cm
+    if sum(wants) <= page:
+        k = page / sum(wants)
+        out = [w * k for w in wants]
+    elif sum(mins) >= page:
+        out = [m * page / sum(mins) for m in mins]
+    else:
+        extra = [w - m for w, m in zip(wants, mins)]
+        k = (page - sum(mins)) / sum(extra)
+        out = [m + e * k for m, e in zip(mins, extra)]
+    return [int(w * cm) for w in out]
+
+
+def _table(doc, title: str | None, columns: list[str], data: list[list[str]], total: int, width) -> None:
+    if title:
+        doc.add_paragraph(title, style="VEAT Caption")
+    t = doc.add_table(rows=1, cols=len(columns))
+    t.alignment = WD_TABLE_ALIGNMENT.LEFT
+    t.autofit = False
+    _borders(t)
+    widths = _widths(columns, data, width)
+    for col, w in zip(t.columns, widths):
+        col.width = w
+    hdr = t.rows[0]
+    _repeat_header(hdr)
+    for c, label, w in zip(hdr.cells, columns, widths):
+        c.width = w
+        _cell(c, label, size=8, bold=True, color=RGBColor(0xFF, 0xFF, 0xFF))
+        c.paragraphs[0].paragraph_format.keep_with_next = True   # never a header row alone at the foot of a page
+        _shade(c, HEAD_FILL)
+    for i, r in enumerate(data):
+        cells = t.add_row().cells
+        for c, v, w in zip(cells, r, widths):
+            c.width = w
+            _cell(c, v)
+            if i % 2:
+                _shade(c, ZEBRA_FILL)
+    if total > len(data):
+        doc.add_paragraph(f"The first {len(data)} of {total} rows; the Inventory page and its CSV export list all of them.", style="VEAT Note")
+    else:
+        doc.add_paragraph().paragraph_format.space_after = Pt(2)
+
+
+def render(spec, project: dict[str, Any], settings: dict[str, Any]) -> bytes:
+    doc = Document()
+    _styles(doc)
+    _update_fields_on_open(doc)
+    sec = doc.sections[0]
+    sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
+    sec.left_margin = sec.right_margin = Cm(1.8)
+    sec.top_margin, sec.bottom_margin = Cm(2.0), Cm(1.8)
+    width = sec.page_width - sec.left_margin - sec.right_margin
+    title = f"{project.get('name') or 'VEAT'} · {spec.title}"
+    _header_footer(sec, title)
+    props = doc.core_properties
+    props.title = spec.title
+    props.subject = "As-built (low-level design)"
+    props.author = settings.get("report_prepared_by") or "VEAT"
+    props.comments = f"Generated by VEAT {__version__}"
+
+    # cover
+    for _ in range(5):
+        doc.add_paragraph()
+    p = doc.add_paragraph()
+    r = p.add_run(spec.title.replace(" — as-built", ""))
+    r.font.size, r.bold, r.font.color.rgb = Pt(30), True, NAVY
+    p = doc.add_paragraph()
+    r = p.add_run(f"As-built · {spec.subtitle}")
+    r.font.size, r.font.color.rgb = Pt(15), BLUE
+    p = doc.add_paragraph()
+    r = p.add_run(" · ".join(x for x in (project.get("name"), project.get("customer")) if x))
+    r.font.size, r.font.color.rgb = Pt(11), MUTED
+    for _ in range(3):
+        doc.add_paragraph()
+    cover = [("Prepared by", settings.get("report_prepared_by") or "—"), ("Date", datetime.now().strftime("%d %B %Y")),
+             ("Generated with", f"VEAT {__version__} from VEAT Collector exports")]
+    _kv(doc, None, cover, width)
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    # contents
+    p = doc.add_paragraph()
+    r = p.add_run("Contents")
+    r.font.size, r.bold, r.font.color.rgb = Pt(16), True, NAVY
+    p = doc.add_paragraph()
+    _field(p, 'TOC \\o "1-2" \\h \\z \\u', "Open the document in Word and update the field (F9) to build the table of contents.")
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    first = True
+    for b in spec.blocks:
+        t = b["t"]
+        if t == "h":
+            if b["level"] == 1 and not first:
+                doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+            first = False
+            doc.add_heading(f"{b['num']}  {b['text']}", level=b["level"])
+        elif t == "p":
+            doc.add_paragraph(b["text"])
+        elif t == "gap":
+            gp = doc.add_paragraph()
+            pr = gp._p.get_or_add_pPr()
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), GAP_FILL)
+            pr.append(shd)
+            r = gp.add_run("Not collected: ")
+            r.bold = True
+            r.font.size = Pt(9)
+            r = gp.add_run(b["text"])
+            r.font.size = Pt(9)
+        elif t == "kv":
+            _kv(doc, b["title"], b["items"], width)
+        elif t == "table":
+            _table(doc, b["title"], b["columns"], b["rows"], b["total"], width)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+

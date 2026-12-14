@@ -260,7 +260,7 @@ def test_api_grids_and_reports(client, files, project):
     assert d["org"]["name"] == o["name"] and d["topology"]["nodes"] and d["vcfa"]["mapping"]
     assert client.get(f"/api/projects/{pid}/cloud-director/org", params={"source": o["source_id"], "name": "nope"}).status_code == 404
     ents = {e["key"]: e for e in client.get(f"/api/projects/{pid}/inventory").json()}
-    assert ents["cd_vm"]["group"] == "Cloud Director" and "cd_meta" not in ents
+    assert ents["cd_vm"]["source"] == "vcd" and ents["cd_vm"]["group"] == "Workloads" and "cd_meta" not in ents
     g = client.get(f"/api/projects/{pid}/grid/cd_vm", params={"limit": 3}).json()
     assert g["total"] > 50 and g["rows"][0]["vc_cluster"]
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/report-bundle.zip").content))

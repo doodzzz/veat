@@ -36,6 +36,7 @@ class Entity:
     columns: tuple[Col, ...]
     sort: str
     group: str = "Inventory"
+    source: str = "vcenter"   # the data source kind: vcenter, vcd, vcfops or an as-built source (nsx, sddcm, ...)
 
     @property
     def by_key(self) -> dict[str, Col]:
@@ -520,6 +521,11 @@ _CD_LABELS = {
     "cd_catalog": "Catalogs", "cd_template": "vApp templates", "cd_media": "Media", "cd_named_disk": "Named disks",
     "cd_user": "Users", "cd_group": "Groups", "cd_role": "Roles", "cd_health": "Cloud Director health",
 }
+_CD_GROUP = {**{t: "Tenants" for t in ("cd_org", "cd_org_setting", "cd_vdc", "cd_vdc_sp", "cd_vdc_cpolicy", "cd_vdcgroup", "cd_user",
+                                        "cd_group", "cd_role", "cd_catalog", "cd_template", "cd_media")},
+             **{t: "Networking" for t in ("cd_edge", "cd_nat", "cd_fw", "cd_dfw", "cd_fwgroup", "cd_app_port", "cd_ipsec", "cd_route",
+                                           "cd_lb_vs", "cd_lb_pool", "cd_net", "cd_extnet", "cd_ipspace", "cd_netpool", "cd_edge_cluster")},
+             **{t: "Workloads" for t in ("cd_vapp", "cd_vm", "cd_vm_nic", "cd_vm_disk", "cd_named_disk")}}
 # Grids that read a derived table, with the extra columns it adds.
 _CD_DERIVED = {"cd_vm": ("cd_vm_x", "vc_cluster:Cluster (vCenter)\nvc_host:Host (vCenter)\n-vc_match:vCenter match"),
                "cd_net": ("cd_net_x", "kind:Kind")}
@@ -550,7 +556,7 @@ def _cd_entities() -> list[Entity]:
             cols.append(Col(c.name, c.label or c.name, _cd_fmt(c.name, c.type), not hidden))
         cols += list(_cols(extra)) if extra else []
         cols.append(Col("vcd_server", "Cloud Director", "text", False))
-        out.append(Entity(t.table, _CD_LABELS[t.table], table, tuple(cols), t.columns[0].name, "Cloud Director"))
+        out.append(Entity(t.table, _CD_LABELS[t.table], table, tuple(cols), t.columns[0].name, _CD_GROUP.get(t.table, "Provider"), "vcd"))
     return out
 
 
@@ -564,7 +570,15 @@ _VO_LABELS = {
     "vo_password": "Password accounts", "vo_pw_policy": "Password policies", "vo_pw_compliance": "Password policy compliance",
     "vo_pw_component": "Password policy components", "vo_adapter": "Adapter instances", "vo_inventory": "VCF inventory",
     "vo_property": "VCF inventory properties", "vo_health": "VCF Operations health",
+    "vo_collector": "Collectors & cloud proxies", "vo_solution": "Management packs", "vo_license": "Licenses",
+    "vo_auth_source": "Authentication sources", "vo_outbound": "Outbound plug-ins", "vo_policy": "Policies",
 }
+_VO_GROUP = {**{t: "Fleet" for t in ("vo_site", "vo_node_service", "vo_instance", "vo_domain", "vo_component", "vo_component_node",
+                                       "vo_mgmt_service", "vo_release")},
+             **{t: "Certificates & passwords" for t in ("vo_certificate", "vo_ca", "vo_password", "vo_pw_policy", "vo_pw_compliance",
+                                                         "vo_pw_component")},
+             **{t: "Monitoring" for t in ("vo_adapter", "vo_inventory", "vo_property", "vo_collector", "vo_solution", "vo_health")},
+             **{t: "Administration" for t in ("vo_license", "vo_auth_source", "vo_outbound", "vo_policy")}}
 _VO_DERIVED = {
     "vo_instance": ("vo_instance_x", "release:VCF release\ncomponents_behind:Components behind:int\nhosts_behind:ESX hosts behind:int\n"
                                      "domains_linked:Domains with a vCenter export:int"),
@@ -590,23 +604,167 @@ def _vo_entities() -> list[Entity]:
             cols.append(Col(c.name, c.label or c.name, _cd_fmt(c.name, c.type), not hidden))
         cols += list(_cols(extra)) if extra else []
         cols.append(Col("ops_server", "VCF Operations", "text", False))
-        out.append(Entity(t.table, _VO_LABELS[t.table], table, tuple(cols), t.columns[0].name, "VCF Operations"))
+        out.append(Entity(t.table, _VO_LABELS[t.table], table, tuple(cols), t.columns[0].name, _VO_GROUP.get(t.table, "Fleet"), "vcfops"))
     return out
 
 
 ENTITIES.update({e.key: e for e in _vo_entities()})
 
+# vCenter configuration sheets (VEAT Collector 1.11+), group "Configuration" of the vCenter source.
+_CFG_LABELS = {
+    "cfg_cluster": "Cluster HA & DRS", "cfg_cluster_rule": "Cluster rules", "cfg_cluster_group": "VM & host groups",
+    "cfg_cluster_image": "vLCM images", "cfg_vds": "Switch settings", "cfg_vds_traffic": "Network I/O Control",
+    "cfg_host": "Host settings", "cfg_vmk_service": "VMkernel services", "cfg_nic_neighbor": "LLDP/CDP neighbours",
+    "cfg_vsan": "vSAN", "cfg_storage_policy": "Storage policies", "cfg_vcenter": "vCenter appliance",
+    "cfg_vcenter_node": "vCenter nodes", "cfg_role": "Roles", "cfg_permission": "Permissions", "cfg_dns": "DNS lookups",
+}
+# As-built sources (VEAT Collector 1.11+): table -> (label, group); the metadata sheets are not shown.
+_AB = """
+nx_manager|NSX Manager|Management
+nx_manager_node|Manager nodes|Management
+nx_compute_manager|Compute managers|Management
+nx_transport_zone|Transport zones|Fabric
+nx_uplink_profile|Uplink profiles|Fabric
+nx_switch_profile|Switch profiles|Fabric
+nx_transport_node_profile|Transport node profiles|Fabric
+nx_ip_pool|IP pools|Fabric
+nx_host_node|Host transport nodes|Fabric
+nx_edge_node|Edge nodes|Edges
+nx_edge_cluster|Edge clusters|Edges
+nx_tier0|Tier-0 gateways|Routing
+nx_tier0_interface|Tier-0 interfaces|Routing
+nx_bgp_neighbor|BGP neighbours|Routing
+nx_static_route|Static routes|Routing
+nx_tier1|Tier-1 gateways|Routing
+nx_nat_rule|NAT rules|Routing
+nx_segment|Segments|Networking
+nx_gateway_connection|Gateway connections|Networking
+nx_ip_block|IP blocks|Networking
+nx_project|Projects|Networking
+nx_transit_gateway|Transit gateways|Networking
+nx_vpc_profile|VPC connectivity profiles|Networking
+nx_vpc|VPCs|Networking
+nx_vpc_subnet|VPC subnets|Networking
+nx_dfw_policy|Distributed firewall policies|Security
+nx_dfw_rule|Distributed firewall rules|Security
+nx_gateway_rule|Gateway firewall rules|Security
+nx_group|Groups|Security
+nx_certificate|Certificates|Operations
+nx_license|Licenses|Operations
+nx_role_binding|Role bindings|Operations
+nx_identity_source|Identity sources|Operations
+nx_alarm|Alarms|Operations
+nx_health|NSX health|Operations
+sm_manager|SDDC Manager|Instance
+sm_service|Services|Instance
+sm_domain|Domains|Domains
+sm_cluster|Clusters|Domains
+sm_vcenter|vCenters|Domains
+sm_nsx_cluster|NSX clusters|Domains
+sm_edge_cluster|Edge clusters|Domains
+sm_host|Hosts|Hosts & networking
+sm_vds|Distributed switches|Hosts & networking
+sm_port_group|Port groups|Hosts & networking
+sm_network_pool|Network pools|Hosts & networking
+sm_avn|Application virtual networks|Hosts & networking
+sm_certificate|Certificates|Lifecycle & security
+sm_ca|Certificate authorities|Lifecycle & security
+sm_release|Releases|Lifecycle & security
+sm_image|vLCM images|Lifecycle & security
+sm_user|Users|Lifecycle & security
+sm_health|SDDC Manager health|Lifecycle & security
+fa_site|VCF Automation|Provider
+fa_vcenter|vCenters|Provider
+fa_nsx_manager|NSX Managers|Provider
+fa_health|VCF Automation health|Provider
+fa_region|Regions|Regions
+fa_zone|Zones|Regions
+fa_supervisor|Supervisors|Regions
+fa_storage_policy|Region storage policies|Regions
+fa_storage_class|Storage classes|Regions
+fa_vm_class|VM classes|Regions
+fa_org|Organizations|Organizations
+fa_region_quota|Region quotas|Organizations
+fa_namespace|Namespaces|Organizations
+fa_content_library|Content libraries|Organizations
+fa_identity_provider|Identity providers|Organizations
+fa_provider_gateway|Provider gateways|Networking
+fa_ip_space|IP spaces|Networking
+fa_edge_cluster|Edge clusters|Networking
+av_controller|Controller|Controller
+av_controller_node|Controller nodes|Controller
+av_cloud|Clouds|Infrastructure
+av_se_group|Service Engine groups|Infrastructure
+av_service_engine|Service Engines|Infrastructure
+av_network|Networks|Infrastructure
+av_ipam_dns|IPAM & DNS profiles|Infrastructure
+av_vrf|VRF contexts|Infrastructure
+av_virtual_service|Virtual services|Applications
+av_pool|Pools|Applications
+av_certificate|Certificates|Administration
+av_auth_profile|Authentication profiles|Administration
+av_license|Licenses|Administration
+av_health|Avi health|Administration
+dr_site|Sites|Sites
+dr_pairing|Pairings|Sites
+dr_mapping|Inventory mappings|Sites
+dr_array_manager|Array managers|Sites
+dr_protection_group|Protection groups|Protection
+dr_protected_vm|Protected VMs|Protection
+dr_recovery_plan|Recovery plans|Protection
+dr_replication|Replications|Protection
+dr_health|Protection and Recovery health|Protection
+lg_site|Cluster|Cluster
+lg_vip|Virtual IPs|Cluster
+lg_node|Nodes|Cluster
+lg_license|Licenses|Cluster
+lg_health|Operations for logs health|Cluster
+lg_vsphere|vSphere integrations|Integrations
+lg_forwarder|Log forwarders|Integrations
+lg_content_pack|Content packs|Integrations
+lg_agent_group|Agent groups|Integrations
+lg_user_group|User groups|Integrations
+"""
+_AB_LABELS = {t: (lab, grp) for t, lab, grp in (line.split("|") for line in _AB.strip().splitlines())}
+
+
+def _layout_entities() -> list[Entity]:
+    from ..rvtools.schema import ASBUILT_TABS, CONFIG_TABS  # noqa: PLC0415
+    out = []
+    for t in CONFIG_TABS + ASBUILT_TABS:
+        if t.table in _CFG_LABELS:
+            label, group, tail, tail_label = _CFG_LABELS[t.table], "Configuration", "vcenter", "vCenter"
+        elif t.table in _AB_LABELS:
+            (label, group), tail, tail_label = _AB_LABELS[t.table], "server", t.columns[-1].label or "Server"
+        else:
+            continue
+        cols = []
+        for i, c in enumerate(t.columns):
+            if c.name in (tail, "vcenter_uuid"):
+                continue
+            hidden = i >= 10 or c.name in ("id", "description") or c.name.endswith("_id")
+            cols.append(Col(c.name, c.label or c.name, _cd_fmt(c.name, c.type), not hidden))
+        cols.append(Col(tail, tail_label, "text", False))
+        out.append(Entity(t.table, label, t.table, tuple(cols), t.columns[0].name, group, t.kind))
+    return out
+
+
+ENTITIES.update({e.key: e for e in _layout_entities()})
+
 OPS = {"eq": "=", "ne": "<>", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
 
 
-def describe(gpus: bool = True, vcd: bool = False, vcfops: bool = False) -> list[dict[str, Any]]:
-    """The grid types for the Inventory page; the GPU grids only when the project has GPU data (VEAT Collector 1.6+),
-    the Cloud Director grids only when it holds a Cloud Director export (VEAT Collector 1.8+), the VCF Operations
-    grids only with a VCF Operations export (VEAT Collector 1.10+)."""
-    return [{"key": e.key, "label": e.label, "group": e.group, "sort": e.sort,
+def describe(kinds: dict[str, int] | None = None, gpus: bool = True, config: bool = True) -> list[dict[str, Any]]:
+    """The grid types for the Inventory page, each with its data source (``source``: vcenter, vcd, vcfops, nsx, ...), for
+    the sources the project holds (``kinds``: imported exports per source kind; None means every source). The GPU grids
+    only when the project has GPU data (VEAT Collector 1.6+), the vCenter configuration grids only when an export
+    carries the configuration sheets (VEAT Collector 1.11+)."""
+    from ..rvtools.schema import KIND_LABEL  # noqa: PLC0415
+    return [{"key": e.key, "label": e.label, "group": e.group, "sort": e.sort, "source": e.source,
+             "source_label": KIND_LABEL.get(e.source, e.source),
              "columns": [{"key": c.key, "label": c.label, "fmt": c.fmt, "default": c.default} for c in e.columns]}
-            for e in ENTITIES.values() if e.key != "findings" and (gpus or e.group != "GPUs")
-            and (vcd or e.group != "Cloud Director") and (vcfops or e.group != "VCF Operations")]
+            for e in ENTITIES.values() if e.key != "findings" and (kinds is None or kinds.get(e.source))
+            and (gpus or e.group != "GPUs") and (config or e.group != "Configuration")]
 
 
 def _where(e: Entity, q: str | None, filters: list[dict] | None, extra: tuple[str, list] | None) -> tuple[str, list]:

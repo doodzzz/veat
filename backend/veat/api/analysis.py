@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response, StreamingResponse
 
 from .. import auth, store
-from ..analysis import bundle, clouddir, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd, vcfops
+from ..analysis import asbuilt, bundle, clouddir, converge, grid, memtier, mgmt, network, queries, report, roles, supervisor, vcd, vcfops
 from ..analysis import settings as settings_mod
 from .common import Json, get_project, reader
 
@@ -312,8 +312,9 @@ def _grid_args(entity: str, track: str | None) -> tuple[str, list] | None:
 @router.get("/inventory")
 def inventory_types(pid: str) -> Json:
     stats = get_project(pid)["stats"]
-    return Json(grid.describe(gpus=bool(stats.get("gpus") or stats.get("vm_gpus")), vcd=bool(stats.get("vcd_sites")),
-                              vcfops=bool(stats.get("vcfops_sites"))))
+    kinds = stats.get("kinds") or {"vcenter": stats.get("vcenters", 0), "vcd": stats.get("vcd_sites", 0),
+                                   "vcfops": stats.get("vcfops_sites", 0)}   # projects analysed before 1.13
+    return Json(grid.describe(kinds, gpus=bool(stats.get("gpus") or stats.get("vm_gpus")), config=bool(stats.get("config_vcenters"))))
 
 
 @router.get("/grid/{entity}")
@@ -368,3 +369,23 @@ def report_deck(pid: str) -> Response:
     name, data = bundle.presentation(cur, get_project(pid), s)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/asbuilt")
+def asbuilt_outline(pid: str) -> Json:
+    """The VCF instances found in the exports, their domains and sources, and the outline of each as-built document."""
+    cur, s = reader(pid)
+    return Json(asbuilt.outline(cur, get_project(pid), s))
+
+
+@router.get("/asbuilt/{instance}.docx")
+def asbuilt_document(pid: str, instance: str) -> Response:
+    """The as-built (low-level design) Word document of one VCF instance."""
+    cur, s = reader(pid)
+    project = get_project(pid)
+    try:
+        data = asbuilt.docx(cur, project, s, instance)
+    except KeyError:
+        raise HTTPException(404, "No such instance in this project.") from None
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="{asbuilt.filename(project, instance)}"'})

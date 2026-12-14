@@ -32,6 +32,9 @@
 | `veat/analysis/vcdrules.py` | The `VCD-*` health and `VCFA-*` migration rules over the Cloud Director tables |
 | `veat/analysis/vcfops.py` | VCF Operations exports (VEAT Collector 1.10 and 1.10.1): the derived `vo_*` tables (the domains' vCenter link, the target release's bill of materials and each component, appliance and ESX host against it, adapter instances, instance and domain roll-ups), the VCF Operations read model and the fleet topology |
 | `veat/analysis/vcfopsrules.py` | The `VCFOPS-*` rules over the VCF Operations tables |
+| `veat/data/collector-layout.json` | VEAT Collector's own description of every sheet it writes (`veat-collector layout --all --json`): sheet, columns and types per source. The schema of the as-built sources, the vCenter configuration sheets and the VCF Operations sheets added in 1.11 is generated from it |
+| `veat/analysis/asbuiltrules.py` | The `NSX-`, `SDDCM-`, `VCFA-`, `AVI-`, `DR-`, `LOGS-HEALTH` rules (each product's health sheet) and the `CFG-*` rules over the vCenter configuration sheets |
+| `veat/analysis/asbuilt.py`, `asbuilt_docx.py` | As-built: the VCF instance model (instances, domains and the exports behind each), the document spec per instance (blocks: headings, key/value tables, tables, gaps), the on-screen outline, and the Word rendering (python-docx) |
 | `veat/analysis/cores.py`, `veat/api/cores.py` | Cross-project core calculation: per-host CPU facts copied from each project's last analysis into the appliance database (`host_cores`, refreshed when a project's analysis stamp changes), physical and licensed cores per customer (a host counted once, from its latest export) and per project, by ESX major version |
 | `veat/analysis/converge.py` | VCF 9.1 import and convergence: per-vCenter checks against both paths (vCenter and ESX release with the back-in-time rule, VDS, VMkernel placement and addressing, FQDNs, DRS, shared storage, vVols, where the vCenter VM runs, management-domain hosts and capacity), the recommended path and the manual prerequisites (`conv-*` in `checklist_state`); query time only |
 | `veat/analysis/bundle.py` | Reporting bundle: collects every read model once, writes the numbered CSV files, the README index, the workbook and the presentation into one ZIP |
@@ -205,6 +208,37 @@ half-analysed project. A failed import rolls back completely.
   state and vCenter export coverage (track health), and `VCFOPS-VERSION-BEHIND` (components and appliances) and
   `VCFOPS-ESX-BEHIND` (ESX hosts, one row per domain) (tracks health and vcf, readiness review). The instance goes in `datacenter` (NULL for fleet-level rows) and `cluster` stays empty, so no vCenter
   cluster verdict changes.
+
+### As-built sources and documents (VEAT Collector 1.11+)
+
+- **Schema.** `schema.py` reads `data/collector-layout.json` (copied from `veat-collector layout --all --json` of the
+  collector release VEAT matches) and generates a `Tab` per sheet: as-built tables are named after their source
+  (`nx_` NSX, `sm_` SDDC Manager, `fa_` VCF Automation, `av_` Avi, `dr_` Protection and Recovery, `lg_` Operations for
+  logs) and the sheet (`nsxTier0` → `nx_tier0`, the metadata sheet → `*_meta`); columns are the headers in snake case
+  with product words kept whole (`vSAN enabled` → `vsan_enabled`, `Memory (MiB)` → `memory_mib`); the last column (the
+  server a workbook comes from) is `server`. The first sheet of each source is required. The vCenter configuration
+  sheets are `cfg_*` tables (optional, `vcenter_uuid` and `vcenter` at the end) and the VCF Operations additions
+  `vo_*` (optional), in the collector's sheet order. Each as-built workbook is a source of its own kind (`source.kind`);
+  its server and version come from its first and metadata sheets.
+- **Checks** (`asbuiltrules.py`): one rule per product reads its health sheet (Critical → high, Warning → medium,
+  else low); the `CFG-*` rules read the configuration tables, grouped per cluster where they are host settings. The
+  vLCM baseline and DNS checks are also VCF 9.1 readiness remediation items.
+- **Inventory**: every grid has its data source (`Entity.source`); `grid.describe()` returns the sources the project
+  holds (`stats.kinds`) and the Configuration group only when an export carries it; the navigation lists one entry
+  per source under Inventory and the page shows that source's grids by group.
+- **Instance model** (`asbuilt.model`): SDDC Manager exports are instances (named after the VCF Operations instance
+  with the same SDDC Manager, else the SDDC Manager's short name), with their domains from `sm_domain`; a VCF
+  Operations instance with no SDDC Manager export becomes an instance from `vo_domain` (removed domains left out); a
+  vCenter export no domain names is an instance of type vCenter. Domain vCenters and NSX Managers are matched to the
+  exports by name (NSX by its VIP, VIP FQDN, cluster address or a manager node, full or short). Unmatched NSX exports
+  go to the domain whose vCenter they manage (compute managers), Avi to the domain of its cloud's endpoint, Protection
+  and Recovery to the domain of its vCenter; anything left is listed as not placed. VCF Operations, VCF Automation and
+  Operations for logs are fleet services in every document.
+- **Documents** (`asbuilt.Builder` → `Spec` → `asbuilt_docx.render`): curated columns per table (labels from the
+  schema), tables cut at 400 rows (with a note), gaps for every export that is missing, a findings appendix grouped by
+  check and a DNS appendix. The Word file: A4, Calibri, numbered Heading 1-3, a TOC field that Word updates on open
+  (`w:updateFields`), header and footer with page numbers, column widths in proportion to their content, repeated
+  header rows. `/api/projects/{id}/asbuilt` is the outline, `/asbuilt/{instance}.docx` the document.
 
 ### vSphere Supervisor details
 

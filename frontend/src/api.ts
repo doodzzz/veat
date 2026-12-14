@@ -81,6 +81,11 @@ export interface ProjectStats {
   vcfops_sites?: number;
   vcf_instances?: number;
   vcf_domains?: number;
+  /** Imported exports per source kind: vcenter, vcd, vcfops and the as-built sources (VEAT Collector 1.11+). */
+  kinds?: Record<string, number>;
+  asbuilt_sources?: number;
+  /** vCenter exports with the configuration sheets (VEAT Collector 1.11+). */
+  config_vcenters?: number;
   refpack?: string;
   target_version?: string;
   analysis_seconds?: number;
@@ -109,6 +114,9 @@ export interface EntityDef {
   label: string;
   group: string;
   sort: string;
+  /** The data source: vcenter, vcd, vcfops, nsx, sddcm, vcfa, avi, recovery or logs. */
+  source: string;
+  source_label: string;
   columns: ColumnDef[];
 }
 
@@ -132,4 +140,27 @@ export interface RuleSummary {
   clusters?: number;
   critical?: number;
   high?: number;
+}
+
+/** Download a generated file, keeping the server's file name and showing errors in the page instead of navigating away. */
+export async function fetchFile(url: string): Promise<void> {
+  const res = await fetch(url, { credentials: "same-origin" });
+  if (!res.ok) {
+    let message = res.statusText;
+    try {
+      message = (await res.json()).detail ?? message;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(res.status, String(message));
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? url.split("/").pop() ?? "download";
+  const href = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }

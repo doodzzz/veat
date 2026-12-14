@@ -59,7 +59,9 @@ function OverviewBody() {
       <PageHead title={project.name}
         sub={<>{int(t.vcenters)} vCenter Server{t.vcenters === 1 ? "" : "s"} · {int(t.datacenters)} datacenters
           {project.stats.vcd_sites ? <> · {int(project.stats.vcd_sites)} Cloud Director</> : null}
-          {project.stats.vcfops_sites ? <> · {int(project.stats.vcfops_sites)} VCF Operations</> : null} · exported {data.sources.map((x) => String(x.exported_at).slice(0, 10)).join(", ")}</>}>
+          {project.stats.vcfops_sites ? <> · {int(project.stats.vcfops_sites)} VCF Operations</> : null}
+          {project.stats.asbuilt_sources ? <> · {int(project.stats.asbuilt_sources)} as-built source{project.stats.asbuilt_sources === 1 ? "" : "s"}</> : null}
+          {" "}· exported {[...new Set(data.sources.map((x) => String(x.exported_at).slice(0, 10)))].sort().join(", ")}</>}>
         <Link className="btn" to={`${base}/report`}>Report</Link>
         <Link className="btn primary" to={`${base}/readiness`}>VCF 9.1 readiness</Link>
       </PageHead>

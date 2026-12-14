@@ -9,6 +9,9 @@ import { Banner, Card, Loading, PageHead, Spinner } from "../components/ui";
 import { DataTable } from "../components/Table";
 import { bytes, dateTime, int } from "../format";
 import { usePid, useProject, useRefreshProject } from "../hooks";
+import { SOURCES } from "../sources";
+
+const kindLabel = (k: string | null | undefined) => SOURCES.find((x) => x.kind === (k || "vcenter"))?.label ?? String(k);
 
 interface ImportOutcome {
   file: string;
@@ -41,7 +44,7 @@ export default function Sources() {
         const rows = Object.values(res.import.tabs as Record<string, number>).reduce((a, b) => a + b, 0);
         results.push({
           file: file.name, ok: true, detail: res.import,
-          message: `${res.import.kind === "vcd" ? "Cloud Director " : res.import.kind === "vcfops" ? "VCF Operations " : ""}${res.import.vcenter}: ${int(rows)} rows from ${Object.keys(res.import.tabs).length} tabs imported in ${res.import.seconds}s, analysed in ${res.stats.analysis_seconds}s.`,
+          message: `${res.import.kind && res.import.kind !== "vcenter" ? `${kindLabel(res.import.kind)} ` : ""}${res.import.vcenter}: ${int(rows)} rows from ${Object.keys(res.import.tabs).length} tabs imported in ${res.import.seconds}s, analysed in ${res.stats.analysis_seconds}s.`,
         });
       } catch (err) {
         results.push({ file: file.name, ok: false, message: err instanceof Error ? err.message : "Import failed." });
@@ -67,7 +70,7 @@ export default function Sources() {
   return (
     <div className="page">
       <PageHead title="Data sources"
-        sub="Import one RVTools or VEAT Collector export per vCenter Server, and the VEAT Collector exports of each VMware Cloud Director and VCF Operations that manage them. Importing a newer export of the same vCenter, Cloud Director or VCF Operations replaces its previous data; analysis re-runs automatically.">
+        sub="Import one RVTools or VEAT Collector export per vCenter Server, and the VEAT Collector exports of the products around them: Cloud Director, VCF Operations, SDDC Manager, NSX, VCF Automation, Avi, VCF Protection and Recovery and VCF Operations for logs. Importing a newer export of the same server replaces its previous data; analysis re-runs automatically.">
         {project?.stats.sources ? <Link className="btn primary" to={`/p/${pid}/overview`}>Open overview</Link> : null}
       </PageHead>
       <div className="stack">
@@ -82,7 +85,7 @@ export default function Sources() {
             <>
               <Icon name="upload" size={26} />
               <p style={{ marginTop: 8, fontWeight: 600 }}>Drop RVTools or VEAT Collector exports here, or click to choose files</p>
-              <p className="muted">.xlsx (all tabs) or a .zip of the CSV exports · RVTools 3.x and 4.x layouts · VEAT Collector vCenter, Cloud Director and VCF Operations exports</p>
+              <p className="muted">.xlsx (all tabs) or a .zip of the CSV exports · RVTools 3.x and 4.x layouts · VEAT Collector exports of every source</p>
             </>
           )}
         </div>
@@ -102,9 +105,11 @@ export default function Sources() {
           ) : (
             <DataTable rows={sources.data} rowKey={(s) => String(s.id)} csv="imported-sources" cols={[
               { key: "vcenter", label: "Source", render: (s) => <b>{s.vcenter}</b> },
-              { key: "kind", label: "Kind", value: (s) => (s.kind === "vcd" ? "Cloud Director" : s.kind === "vcfops" ? "VCF Operations" : "vCenter"),
+              { key: "kind", label: "Kind", value: (s) => kindLabel(s.kind as string),
                 render: (s) => (s.kind === "vcd" ? <Link to={`/p/${pid}/cloud-director`}>Cloud Director</Link>
-                  : s.kind === "vcfops" ? <Link to={`/p/${pid}/vcf-operations`}>VCF Operations</Link> : "vCenter") },
+                  : s.kind === "vcfops" ? <Link to={`/p/${pid}/vcf-operations`}>VCF Operations</Link>
+                  : s.kind && s.kind !== "vcenter" ? <Link to={`/p/${pid}/inventory/${SOURCES.find((x) => x.kind === s.kind)?.first ?? ""}`}>{kindLabel(s.kind as string)}</Link>
+                  : "vCenter") },
               { key: "vcenter_version", label: "Version" },
               { key: "filename", label: "File", className: "clip", title: (s) => s.filename },
               { key: "size_bytes", label: "Size", num: true, render: (s) => bytes(s.size_bytes) },
@@ -127,6 +132,9 @@ export default function Sources() {
               same time as its vCenters, and import both here. VEAT matches tenant VMs to their vCenter VMs.</li>
             <li>VCF Operations 9.1 or later: collect it with VEAT Collector 1.10 or later (<span className="mono">--source vcfops</span>) and import it
               with the exports of the domains' vCenters. VEAT matches each domain to its vCenter export by name.</li>
+            <li>As-built documents: collect SDDC Manager, NSX, VCF Automation, Avi, VCF Protection and Recovery and VCF Operations for logs with
+              VEAT Collector 1.11 or later (one <span className="mono">--source</span> each), and the vCenters with their configuration sheets (on by
+              default). The As-built page groups them into VCF instances and domains.</li>
           </ul>
         </Card>
       </div>

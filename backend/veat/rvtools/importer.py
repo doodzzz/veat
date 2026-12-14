@@ -32,7 +32,7 @@ from python_calamine import CalamineWorkbook
 
 from ..config import get_config
 from . import stage
-from .schema import BY_TABLE, KIND_LABEL, TABS, Tab, match_sheet
+from .schema import ASBUILT_SITE, BY_TABLE, KIND_LABEL, TABS, Tab, match_sheet
 
 BY_SHEET = {t.sheet: t for t in TABS}
 
@@ -52,7 +52,7 @@ class ImportResult:
     tabs: dict[str, int] = field(default_factory=dict)
     missing_tabs: list[str] = field(default_factory=list)
     seconds: float = 0.0
-    kind: str = "vcenter"           # "vcenter", "vcd" or "vcfops"
+    kind: str = "vcenter"           # "vcenter", "vcd", "vcfops" or an as-built source (nsx, sddcm, vcfa, avi, recovery, logs)
 
 
 SOURCE_DDL = """
@@ -207,10 +207,20 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
     missing_required = [t.sheet for t in tabs if t.required and not counts.get(t.sheet)]
     if missing_required:
         what = {"vcd": "a VEAT Collector Cloud Director export", "vcfops": "a VEAT Collector VCF Operations export"}.get(
-            kind, "an RVTools or VEAT Collector export")
+            kind, f"a VEAT Collector {KIND_LABEL.get(kind, '')} export" if kind in ASBUILT_SITE else "an RVTools or VEAT Collector export")
         raise ImportError_(f"This does not look like {what}: required tab(s) {', '.join(missing_required)} are missing or empty.")
 
-    if kind == "vcfops":
+    if kind in ASBUILT_SITE:
+        site, meta_t = ASBUILT_SITE[kind]
+        ver = BY_TABLE[meta_t].columns[0].name
+        vcenter = (cur.execute(
+            f'SELECT coalesce((SELECT max(server) FROM "{site}" WHERE source_id = $1), (SELECT max(server) FROM "{meta_t}" WHERE source_id = $1))',
+            [source_id]).fetchone()[0] or Path(filename).stem)
+        meta = cur.execute(
+            f'SELECT (SELECT max("{ver}") FROM "{meta_t}" WHERE source_id = $1), '
+            f"(SELECT 'VEAT-Collector ' || max(veat_collector_version) FROM \"{meta_t}\" WHERE source_id = $1), "
+            f"(SELECT strftime(max(xlsx_creation_datetime), '%Y-%m-%d %H:%M:%S') FROM \"{meta_t}\" WHERE source_id = $1)", [source_id]).fetchone()
+    elif kind == "vcfops":
         vcenter = (cur.execute(
             "SELECT coalesce((SELECT max(ops_server) FROM vo_site WHERE source_id = $1), "
             "(SELECT max(ops_server) FROM vo_meta WHERE source_id = $1))", [source_id]).fetchone()[0] or Path(filename).stem)
@@ -249,6 +259,6 @@ def import_file(cur: duckdb.DuckDBPyConnection, path: Path, filename: str) -> Im
     )
     return ImportResult(
         source_id=source_id, filename=filename, vcenter=vcenter, rvtools_version=meta[1] or "",
-        tabs=counts, missing_tabs=[t.sheet for t in tabs if t.sheet not in counts and (kind != "vcenter" or not t.collector_only)],
+        tabs=counts, missing_tabs=[t.sheet for t in tabs if t.sheet not in counts and (kind != "vcenter" or not t.collector_only) and not t.optional and kind not in ASBUILT_SITE],
         seconds=round(time.perf_counter() - started, 3), kind=kind,
     )

@@ -55,7 +55,11 @@ def findings(con, rule: str) -> list[tuple]:
 
 def test_schema_matches_the_collector_layout(files):
     tabs = {t.sheet: t for t in schema.VCFOPS_TABS}
-    assert len(tabs) == 19 and all(t.kind == "vcfops" and t.collector_only for t in tabs.values())
+    # 19 sheets since 1.10.1, six more (collectors ... policies) since 1.11.0
+    assert len(tabs) == 25 and all(t.kind == "vcfops" and t.collector_only for t in tabs.values())
+    assert [t.sheet for t in schema.VCFOPS_TABS][-8:] == ["vcfopsCollector", "vcfopsSolution", "vcfopsLicense", "vcfopsAuthSource",
+                                                         "vcfopsOutbound", "vcfopsPolicy", "vcfopsHealth", "vcfopsMetaData"]
+    assert all(t.optional for t in schema.VCFOPS_TABS[-8:-2])
     assert all(t.columns[-1].label == "VCF Operations" for t in tabs.values())
     assert [t.sheet for t in schema.VCFOPS_TABS if t.required] == ["vcfopsSite"]
     assert len(tabs["vcfopsCertificate"].columns) == 24 and len(tabs["vcfopsPassword"].columns) == 17
@@ -64,7 +68,7 @@ def test_schema_matches_the_collector_layout(files):
     assert len(tabs["vcfopsDomain"].columns) == 22 and len(tabs["vcfopsAdapterInstance"].columns) == 13
     assert schema.match_sheet("VEAT-Collector_tabvcfopsDomain") is tabs["vcfopsDomain"]
     assert schema.match_sheet("VEAT-Collector_tabvcfopsAdapterInstance") is tabs["vcfopsAdapterInstance"]
-    # the demo workbook writes the 19 sheets in the collector's order with only the headers 1.10.1 writes
+    # the demo workbook writes the 25 sheets in the collector's order with only the headers 1.11.0 writes
     wb = CalamineWorkbook.from_path(str(files[1]))
     assert wb.sheet_names == [t.sheet for t in schema.VCFOPS_TABS]
     inst = wb.get_sheet_by_name("vcfopsInstance").to_python()[0]
@@ -74,7 +78,7 @@ def test_schema_matches_the_collector_layout(files):
 def test_import(db, files):
     src = db.execute("SELECT kind, vcenter, vcenter_version, rvtools_version FROM source ORDER BY id").fetchall()
     assert src == [("vcenter", "vcsa06.corp.example", src[0][2], src[0][3]),
-                   ("vcfops", "vcf-ops01.corp.example", "9.1.1.0", "VEAT-Collector 1.10.1")]
+                   ("vcfops", "vcf-ops01.corp.example", "9.1.1.0", "VEAT-Collector 1.11.0")]
     # the two vcfopsSite headers carry the run's windows ("... within 30 days") and still map
     assert db.execute("SELECT certs_expiring, pw_expiring FROM vo_site").fetchone() == (2, 1)
     counts = {t.table: db.execute(f'SELECT count(*) FROM "{t.table}"').fetchone()[0] for t in schema.VCFOPS_TABS}
@@ -253,7 +257,7 @@ def test_api_grids_and_reports(client, files, project):
     topo = client.get(f"/api/projects/{pid}/vcf-operations/topology").json()
     assert topo["counts"]["host"] > 10
     ents = {e["key"]: e for e in client.get(f"/api/projects/{pid}/inventory").json()}
-    assert ents["vo_certificate"]["group"] == "VCF Operations" and "vo_meta" not in ents
+    assert ents["vo_certificate"]["source"] == "vcfops" and ents["vo_certificate"]["group"] == "Certificates & passwords" and "vo_meta" not in ents
     g = client.get(f"/api/projects/{pid}/grid/vo_domain", params={"limit": 10}).json()
     assert g["total"] == 5 and "vc_export" in g["rows"][0]
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/report-bundle.zip").content))

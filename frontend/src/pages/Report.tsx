@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ApiError, api } from "../api";
+import { api, fetchFile } from "../api";
 import type { Row, RuleSummary } from "../api";
 import { SEVERITIES, StackBar, VERDICTS, segmentsOf } from "../components/charts";
 import { Icon } from "../components/icons";
@@ -8,29 +8,6 @@ import { DataTable } from "../components/Table";
 import { Badge, Banner, Card, ErrorBox, Loading, PageHead, Spinner, Tile } from "../components/ui";
 import { date, gib, int, pct, ratio, tib } from "../format";
 import { usePid, useProject, useRefreshProject, useView } from "../hooks";
-
-/** Download a generated file, keeping the server's file name and showing errors in the page instead of navigating away. */
-async function fetchFile(url: string): Promise<void> {
-  const res = await fetch(url, { credentials: "same-origin" });
-  if (!res.ok) {
-    let message = res.statusText;
-    try {
-      message = (await res.json()).detail ?? message;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(res.status, String(message));
-  }
-  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? url.split("/").pop() ?? "download";
-  const href = URL.createObjectURL(await res.blob());
-  const a = document.createElement("a");
-  a.href = href;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 10_000);
-}
 
 const BUNDLE_PARTS: [string, string][] = [
   ["Executive presentation (.pptx)", "Current state, findings and next steps on about a dozen slides, with an appendix of detail tables. Native charts and tables, editable in PowerPoint."],
